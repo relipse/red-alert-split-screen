@@ -102,7 +102,7 @@ final class Mice {
             if usage == kHIDUsage_GD_X { m.dx += raw } else if usage == kHIDUsage_GD_Y { m.dy += raw } else if usage == kHIDUsage_GD_Wheel { m.wy -= raw }
         } else if page == kHIDPage_Consumer && usage == 0x238 {
             m.wx += raw
-        } else if page == kHIDPage_Button, usage >= 1, usage <= 5 {          // 4, 5: the side buttons (back, forward)
+        } else if page == kHIDPage_Button, usage >= 1, usage <= 16 {          // 4, 5: the side buttons (back, forward); 6 to 16: more, on some mice
             let bit = 1 << (usage - 1)
             if raw != 0 { m.b |= bit } else { m.b &= ~bit }
         }

@@ -82,7 +82,7 @@ def commands():
     os._exit(0)
 
 threading.Thread(target=commands, daemon=True).start()
-BTN = {0x110: 1, 0x111: 2, 0x112: 4, 0x113: 8, 0x114: 16}      # BTN_SIDE, BTN_EXTRA: the side buttons
+BTN = {0x110: 1, 0x111: 2, 0x112: 4, 0x113: 8, 0x114: 16, 0x115: 32, 0x116: 64, 0x117: 128}      # BTN_SIDE, BTN_EXTRA: the side buttons; FORWARD, BACK, TASK: more
 last_scan = 0; last_flush = 0
 while True:
     now = time.monotonic()

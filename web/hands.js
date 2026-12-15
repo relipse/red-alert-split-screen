@@ -6,6 +6,15 @@ import { wake } from './game.js';
 import { act, action, clean, profiles, setOf, devKey } from './buttons.mjs';
 // what the buttons do: everybody's, and those a controller or mouse has of its own (buttons.mjs profiles)
 let prof = profiles((() => { try { return JSON.parse(localStorage.getItem('avs.buttons')); } catch { return null; } })());
+// what each mouse turned out to be: a trackpad or a mouse, and which buttons were pressed on it (so the page shows what it has)
+const seenAll = (() => { try { return JSON.parse(localStorage.getItem('avs.seen')) || {}; } catch { return {}; } })();
+const keepSeen = () => { try { localStorage.setItem('avs.seen', JSON.stringify(seenAll)); } catch { /* private */ } };
+export const seenOf = key => seenAll[key] ?? {};
+function saw(key, what) { if (!key) return false; const s = seenAll[key] ??= {}; if (s[what]) return false; s[what] = 1; keepSeen(); seenChanged?.(key); return true; }
+let seenChanged = null; export const onSeen = f => { seenChanged = f; };
+/** 'trackpad' or 'mouse': as chosen on the page, else as found (a trackpad's name, or the way its scrolling comes) */
+export const kindOf = (key, name = '') => seenOf(key).kind ?? (/trackpad|touchpad|touch pad/i.test(name || key) ? 'trackpad' : seenOf(key).pad ? 'trackpad' : 'mouse');
+export function setKind(key, kind) { (seenAll[key] ??= {}).kind = kind; keepSeen(); }
 export const buttonSet = key => setOf(prof, key); export const buttonProfiles = () => prof;
 /** keep a set: for everybody (key ''), or for one controller or mouse; null: that one does as everybody */
 export function keepButtons(o, key = '') { if (!key) prof.all = clean(o); else if (o) prof.own[key] = clean(o); else delete prof.own[key]; try { localStorage.setItem('avs.buttons', JSON.stringify(prof)); } catch { /* private window */ } }
@@ -36,9 +45,16 @@ if (DECK) {
     lay = /^(Enter|ControlLeft|AltLeft)$/.test(c) ? 'desk' : /^(Key|Digit)/.test(c) ? 'wasd' : lay; held.add(c); keyed = true; };
   addEventListener('keydown', key, true); addEventListener('keyup', key, true); addEventListener('blur', () => held.clear());
 }
-const MB = { 0: 0, 2: 1, 1: 2, 3: 3, 4: 4 };          // a mouse button -> its bit in Hands.mb
+const MB = { 0: 0, 2: 1, 1: 2, 3: 3, 4: 4 };          // a mouse button -> its bit in Hands.mb (5 and up: the same number; button 6 and up of a mouse)
+const bitOf = b => MB[b] ?? (b >= 5 && b < 16 ? b : null);
+// macOS turns the system pointer's wheel around (natural scrolling, on by itself); a mouse of its own (raw) is not turned
+const MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 const curve = v => (Math.abs(v) < .14 ? 0 : Math.sign(v) * Math.abs(v) ** 1.6);
 export const PADTEXT = 'Controller: left stick pointer, right stick scroll, A select and order (hold: box), B cancel, Menu (three lines, Start): menu and exit. The others: Controller and mouse.';
+// a trackpad scrolls in small, uneven steps (Chrome: wheelDeltaY is 3 times deltaY), and pinches; a mouse wheel in notches
+export const markSeen = (key, what) => saw(key, what);
+let padVotes = 0; export function padLike(e) { if (seenOf('pointer').kind || seenOf('pointer').pad) return; const t = e.ctrlKey || (e.wheelDeltaY && Math.abs(e.wheelDeltaY) === Math.abs(e.deltaY) * 3 && Math.abs(e.wheelDeltaY) % 120 !== 0) || (e.deltaX && Math.abs(e.deltaX) < 30 && !Number.isInteger(e.deltaX / 4));
+  padVotes = t ? padVotes + 1 : Math.max(0, padVotes - 2); if (padVotes >= 6) saw('pointer', 'pad'); }
 export class Hands {
   /** pads(): which of the connected controllers are this player's */
   constructor(canvas, keys, { pads = l => l, keyboard = true, mouse = () => true } = {}) {
@@ -54,9 +70,9 @@ export class Hands {
       if (buttonSet('pointer').lock === 'on' && document.pointerLockElement !== canvas && canvas.requestPointerLock && !matchMedia('(pointer:coarse)').matches) { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* not here */ } }
       this.at(e); this.press(e.button, true, 'pointer'); });
     on(canvas, 'mousemove', e => { if (this.game && this.mouse()) this.at(e); });
-    on(window, 'mouseup', e => { if (!this.game || !this.mouse() || !(this.mb & 1 << MB[e.button])) return; e.preventDefault(); this.press(e.button, false, 'pointer'); });
+    on(window, 'mouseup', e => { if (!this.game || !this.mouse() || !(this.mb & 1 << bitOf(e.button))) return; e.preventDefault(); this.press(e.button, false, 'pointer'); });
     on(canvas, 'auxclick', e => e.preventDefault());                    // the side buttons are not Back and Forward here
-    on(canvas, 'wheel', e => { e.preventDefault(); if (!this.game || !this.mouse()) return; this.wy = (this.wy || 0) + (e.deltaMode ? e.deltaY * 40 : e.deltaY); const n = Math.trunc(this.wy / 50); if (n) { this.wy -= n * 50; this.wheel(-n, 'pointer'); } }, { passive: false });
+    on(canvas, 'wheel', e => { e.preventDefault(); if (!this.game || !this.mouse()) return; padLike(e); if (e.ctrlKey) return; this.side(e.deltaMode ? e.deltaX * 40 : e.deltaX, e.deltaMode ? e.deltaY * 40 : e.deltaY, 120, 'pointer'); this.wy = (this.wy || 0) + (e.deltaMode ? e.deltaY * 40 : e.deltaY); const n = Math.trunc(this.wy / 50); if (n) { this.wy -= n * 50; this.wheel(MAC && kindOf('pointer') !== 'trackpad' ? n : -n, 'pointer'); } }, { passive: false });
     on(window, 'contextmenu', e => e.preventDefault());
     on(window, 'keydown', e => { wake(); if (this.cm && e.key === 'Escape') { this.cmShut(); e.preventDefault(); return; } if (!this.game || !this.kb() || e.metaKey) return; if (e.repeat) { e.preventDefault(); return; } if (this.game.code(e.code, true)) e.preventDefault(); }); on(window, 'keyup', e => { if (this.kb()) this.game?.code(e.code, false); });
     on(window, 'blur', () => { if (this.game) for (const k of ['shift', 'ctrl', 'alt']) this.game.key(k, false); });
@@ -68,9 +84,10 @@ export class Hands {
   /** a mouse button (0 left, 1 middle, 2 right, 3 back, 4 forward): left and right select and cancel, the others do what Controls says */
   /** the Players tab in the gap of the game's top bar (play.js draws it and says when it is there): x 166 to 316, y 0 to 13 of the 640 by 400 picture */
   onTab(x = this.px, y = this.py) { const g = this.game; return !!(this.tabOn && g && x != null && x >= 168 * g.w / 640 && x < 314 * g.w / 640 && y < 14 * g.h / 400); }
-  press(b, on, key) { if (b === 0 && on && !this.cm && this.onTab()) { this.tabEat = true; this.onPlayers?.(); return; } if (b === 0 && !on && this.tabEat) { this.tabEat = false; return; }
-    const set = buttonSet(key), g = this.game, i = MB[b]; if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;
-    const name = ['', 'mr', 'mx', 'm4', 'm5'][i];
+  press(b, on, key) { if (b === 0 && on && !(this.mb & 1) && !this.tabEat && !this.cm && this.onTab()) { this.tabEat = true; this.onPlayers?.(); return; } if (b === 0 && !on && this.tabEat) { this.tabEat = false; return; }
+    if (on) saw(key, 'b' + b);
+    const set = buttonSet(key), g = this.game, i = bitOf(b); if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;
+    const name = ['', 'mr', 'mx', 'm4', 'm5'][i] ?? 'b' + (i + 1);
     if (this.cm) { if (on) { if (b === 0) this.cmRun(this.cm.at); else this.cmShut(); } return; }      // the menu of commands is open: it takes the clicks
     if (b === 0) g.button('a', on); else if (action(set[name]).how === 'cmds') { if (on) this.cmOpen(key); } else if (b === 2) {      // right: a quick click cancels; held a moment, the menu of commands opens
       if (on) { clearTimeout(this.rHold); this.rHold = setTimeout(() => { this.rHold = null; this.cmOpen(key); }, 380); }
@@ -92,7 +109,7 @@ export class Hands {
   cmRun(n) { const c = this.cm; if (!c) return; this.cmShut(); c.items[n]?.[1](); }
   cmShut() { const c = this.cm; this.cm = null; c?.box.remove(); }
   /** the wheel, n notches (up +): the building list, where Controls says */
-  wheel(n, key) { const set = buttonSet(key), g = this.game; if (!g || !n || set.wheel === 'off' || (set.wheel !== 'list' && !((this.px ?? 0) > g.w * .75))) return; this.wq = Math.min(6, (this.wq || 0) + Math.abs(n)) * Math.sign(n); if (!this.wt) this.wtick(); }
+  wheel(n, key) { const set = buttonSet(key), g = this.game; if (set.wdir === 'reverse') n = -n; if (!g || !n || set.wheel === 'off' || (set.wheel !== 'list' && !((this.px ?? 0) > g.w * .75))) return; this.wq = Math.min(6, (this.wq || 0) + Math.abs(n)) * Math.sign(n); if (!this.wt) this.wtick(); }
   wtick() { const g = this.game; if (!g || !this.wq) { this.wt = null; this.wq = 0; return; } const d = Math.sign(this.wq); this.wq -= d; g.tap(d > 0 ? 'up' : 'down'); this.wt = setTimeout(() => this.wtick(), 90); }
   kb() { return typeof this.keyboard === 'function' ? this.keyboard() : this.keyboard; }
   /** A mouse of its own (the Kinsman app keeps each mouse apart: kinsmanNative.gameMice): it moves this part's pointer only;
@@ -101,8 +118,13 @@ export class Hands {
     if (this.px == null) { this.px = g.w / 2; this.py = g.h / 2; }
     if (this.cm) { this.cm.dy += o.dy || 0; const st = Math.trunc(this.cm.dy / 18); if (st) { this.cm.dy -= st * 18; this.cmAt(this.cm.at + st); } }
     else if (o.dx || o.dy) { this.px = Math.max(0, Math.min(g.w - 1, this.px + o.dx * k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + o.dy * k)); g.to(this.px, this.py); }
-    const b = o.b | 0; for (const [bit, btn] of [[1, 0], [2, 2], [4, 1], [8, 3], [16, 4]]) this.press(btn, !!(b & bit), key);
-    if (o.wy) this.wheel(Math.round(o.wy) || Math.sign(o.wy), key); }
+    const b = o.b | 0; for (let i = 0; i < 16; i++) this.press([0, 2, 1, 3, 4][i] ?? i, !!(b & 1 << i), key);
+    if (o.wx) { saw(key, 'h'); this.side(o.wx, o.wy || 0, 1, key); }
+    if (o.wy) this.wheel(-(Math.round(o.wy) || Math.sign(o.wy)), key); }
+  /** sideways (two fingers swiped, a thumb wheel, a tilted wheel): one clear move left or right does what Controls says, then a pause */
+  side(dx, dy, far, key) { const g = this.game; if (!g || !dx) return; const now = performance.now(); if (now < (this.sideRest ?? 0)) return; if (Math.abs(dy) > Math.abs(dx)) { this.sx = 0; return; }
+    if (now - (this.sideAt ?? 0) > 300) this.sx = 0; this.sideAt = now; this.sx = (this.sx || 0) + dx; if (Math.abs(this.sx) < far) return;
+    const b = this.sx < 0 ? 'sl' : 'sr', set = buttonSet(key); this.sx = 0; this.sideRest = now + 650; saw(key, 'h'); act(set, b, true, g); setTimeout(() => { if (this.game === g) act(set, b, false, g); }, 90); }
   use(game) { this.cmShut(); this.px = this.py = null; this.mb = 0; this.game = game; this.ax = {}; this.add = false; this.keys.hidden = !matchMedia('(pointer:coarse)').matches; for (const x of this.keys.children) x.classList.remove('on'); }
   // the platform's menu is open over the game: nothing stays held down in the game, and what closes the menu is not for the game either
   hold() { this.cmShut(); if (document.pointerLockElement === this.canvas) document.exitPointerLock?.(); this.mb = 0; clearTimeout(this.wt); this.wt = null; this.wq = 0; const g = this.game, set = buttonSet(this.padKey); if (!g) return; for (const a in this.ax) if (this.ax[a]) g.axis(a, 0); this.ax = {}; for (const n in this.was) if (n !== 'menu') act(set, n, false, g); for (const n of ['a', 'b']) g.button(n, false); for (const k of ['shift', 'ctrl']) g.key(k, false); this.was = {}; this.held = g; this.game = null; }

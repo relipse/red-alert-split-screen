@@ -1,6 +1,6 @@
 // Red Alert in a page: a phone, a tablet, a Mac, Windows, Linux, a Steam Deck. Alone, or together with other screens (link.js).
 // Copyright (c) 2026 Kinsman Software. GNU General Public License, version 3 or later.
-import { Game, wake, hush } from './game.js'; import { Link, clean } from './link.js'; import { Hands, PADTEXT, padsNow, buttonSet, keepButtons, buttonProfiles } from './hands.js'; import { ACTIONS, BUTTONS, NORMAL, MOUSE, SIDE, WHEEL, devKey } from './buttons.mjs'; import * as M from './maps.mjs'; import { Editor, fresh as emptyMap, chance as chanceMap, parse as readMap } from './editor.js'; import { send as sendMap, receive as getMap } from './share.mjs'; import { write } from './mapkit.mjs';
+import { Game, wake, hush } from './game.js'; import { Link, clean } from './link.js'; import { Hands, PADTEXT, padsNow, buttonSet, keepButtons, buttonProfiles, seenOf, kindOf, setKind, markSeen, onSeen, padLike } from './hands.js'; import { ACTIONS, BUTTONS, NORMAL, MOUSE, SIDE, WHEEL, SWIPE, WDIR, isMore, devKey } from './buttons.mjs'; import * as M from './maps.mjs'; import { Editor, fresh as emptyMap, chance as chanceMap, parse as readMap } from './editor.js'; import { send as sendMap, receive as getMap } from './share.mjs'; import { write } from './mapkit.mjs';
 const $ = id => document.getElementById(id), NATIVE = window.kinsmanNative, APP = window.webkit?.messageHandlers?.kinsmanGame /* the iPhone / iPad app (ios/RokFunnel/WarGame.swift) */, Q = new URLSearchParams(location.search), TEST = ['localhost', '127.0.0.1'].includes(location.hostname);
 const DISCS = TEST && Q.get('discs') || (NATIVE?.discs ? './discs/' : 'https://archive.org/cors/red_alert_cd/'), RELAY = TEST && Q.get('relay') || undefined;
 const COLORS = [null, [1, '#6fb3ff'], [2, '#ff5b4d'], [3, '#5fd06a'], [4, '#ff9d3c'], [0, '#ffd84d'], [5, '#b7bcc6'], [6, '#4668ff'], [7, '#a9744f']], SIDES = { allies: [3, 'Allies'], soviets: [2, 'Soviets'] };       // [country or colour number in the game]
@@ -53,7 +53,11 @@ const MOUSE_SVG = `<svg viewBox="0 0 200 280" role="img" aria-label="A mouse"><p
 <g class="pb" data-b="mx"><rect x="89" y="38" width="22" height="50" rx="11"/><path class="in" d="M100 48v30M93 55l7-7 7 7M93 71l7 7 7-7"/></g>
 <g class="pb" data-b="m5"><rect x="18" y="122" width="16" height="34" rx="7"/></g><g class="pb" data-b="m4"><rect x="18" y="162" width="16" height="34" rx="7"/></g></svg>`;
 const GLYPH = { a: ['A', '#3ab36a'], b: ['B', '#e64a3a'], x: ['X', '#3a7be6'], y: ['Y', '#e6b93a'], lb: ['LB'], rb: ['RB'], lt: ['LT'], rt: ['RT'], ls: ['L3'], rs: ['R3'], options: ['View'],
-  ml: ['Left'], mr: ['Right'], mx: ['Middle'], m4: ['Back'], m5: ['Front'], wheel: ['Wheel'], lock: ['Keep'] };
+  ml: ['Left'], mr: ['Right'], wdir: ['⇅'], more: ['+'], mx: ['Middle'], m4: ['Back'], m5: ['Front'], wheel: ['Wheel'], lock: ['Keep'], sl: ['◀'], sr: ['▶'] };
+const TRACK_SVG = `<svg viewBox="0 0 200 280" role="img" aria-label="A trackpad"><rect x="20" y="40" width="160" height="200" rx="18" class="body"/><g class="pb" data-b="ml"><circle cx="100" cy="120" r="14"/></g><g class="pb" data-b="mr"><circle cx="84" cy="180" r="11"/><circle cx="116" cy="180" r="11"/></g>
+<g class="pb" data-b="wheel"><path d="M100 62v30M90 72l10-10 10 10M90 82l10 10 10-10" fill="none" stroke-width="4"/></g><g class="pb" data-b="sl"><path d="M66 214H34M44 204l-10 10 10 10" fill="none" stroke-width="4"/></g><g class="pb" data-b="sr"><path d="M134 214h32M156 204l10 10-10 10" fill="none" stroke-width="4"/></g></svg>`;
+let ctKind = '', addWait = false, pageButton = null, gmPrev = new Map();          // the Mouse page for everybody: shown as a mouse or a trackpad
+onSeen(key => { if (ctlAgain && ctab === 'mouse' && (key === cfor || (key === 'pointer' && !cfor))) ctlAgain(); });
 let ctab = 'pad', cfor = '', ctlAgain = null;          // cfor: whose buttons the page shows ('' everybody; devKey of one controller or mouse)
 /** the controllers and mice found here, for "Buttons for" */
 function devices(tab) { const l = [['', 'Everybody (unless one has its own)']], seen = new Set();
@@ -66,23 +70,41 @@ let padSeen = {}; setInterval(() => { if (!ctlAgain || ctab !== 'pad') { padSeen
 function buttonsPart(again, back) {
   ctlAgain = again; if (!devices(ctab).some(d => d[0] === cfor)) cfor = '';
   const now = buttonSet(cfor), keep = (k, v) => { keepButtons({ ...buttonSet(cfor), [k]: v }, cfor); if (cfor && !own) again(); }, own = !!(cfor && buttonProfiles().own[cfor]);
-  const pic = svg(ctab === 'pad' ? PAD_SVG : MOUSE_SVG, 'pic ' + ctab), lit = (b, on) => { for (const g of pic.querySelectorAll('[data-b="' + (b === 'wheel' ? 'mx' : b) + '"]')) g.classList.toggle('lit', on); };
+  const devName = devices('mouse').find(d => d[0] === cfor)?.[1] ?? '', seenKey = cfor || 'pointer', seen = seenOf(seenKey), kind = ctab !== 'mouse' ? '' : cfor ? kindOf(cfor, devName) : (ctKind || kindOf('pointer'));
+  const pic = svg(ctab === 'pad' ? PAD_SVG : kind === 'trackpad' ? TRACK_SVG : MOUSE_SVG, 'pic ' + ctab), lit = (b, on) => { for (const g of pic.querySelectorAll('[data-b="' + (b === 'wheel' ? 'mx' : b) + '"]')) g.classList.toggle('lit', on); };
   const card = (b, name, ctl) => { const g = GLYPH[b] || [b], c = el('label', { class: 'card', 'data-for': b }, el('span', { class: 'glyph' + (g[1] ? ' face' : '') + (g[0].length > 3 ? ' long' : ''), style: g[1] ? 'background:' + g[1] : '' }, g[0]), el('span', { class: 'what' }, name, ctl));
     c.onmouseenter = c.onfocusin = () => lit(b, true); c.onmouseleave = c.onfocusout = () => lit(b, false); return c; };
   const pick = (b, list, val, k = 'b-' + b) => { const s = el('select', { 'data-k': k, onchange: () => keep(b, s.value) }, ...list.map(([id, t]) => el('option', { value: id, selected: val === id }, t))); return s; };
+  const RIGHT = ACTIONS.filter(a => ['cancel', 'cmds'].includes(a[0])), lockCard = card('lock', 'Keep the pointer inside the game (Esc lets it go)', pick('lock', [['on', 'Yes'], ['off', 'No']], now.lock));
+  // a button nobody pressed yet on this mouse: maybe it has none. Shown faint; pressing it once shows it
+  const HAS = { mx: 'b1', m4: 'b3', m5: 'b4', sl: 'h', sr: 'h' }, unseen = (c, b) => { if (seen[HAS[b]]) return c; c.classList.add('unseen'); c.querySelector('.what').append(el('small', {}, 'Not found on this mouse yet: press it once if it has one.')); return c; };
+  pageButton = null; if (ctab !== 'mouse') addWait = false;
   const cards = ctab === 'pad' ? BUTTONS.map(([b, name]) => card(b, name, pick(b, ACTIONS.filter(a => a[2] !== 'cmds'), now[b])))
-    : [card('ml', 'Left button', el('b', {}, 'Select, order (hold: box)')), card('mr', 'Right button', pick('mr', ACTIONS.filter(a => ['cancel', 'cmds'].includes(a[0])), now.mr)), ...[...MOUSE, ...SIDE].map(([b, name]) => card(b, name, pick(b, ACTIONS, now[b]))),
-      card('wheel', 'The wheel: buying and building, without going to the list', pick('wheel', WHEEL, now.wheel)), card('lock', 'Keep the mouse inside the game (Esc lets it go)', pick('lock', [['on', 'Yes'], ['off', 'No']], now.lock))];
+    : kind === 'trackpad' ? [card('ml', 'Click (one finger)', el('b', {}, 'Select, order (hold: box)')), card('mr', 'Two-finger click (held a moment: the menu of commands)', pick('mr', RIGHT, now.mr)),
+      card('wheel', 'Two fingers up and down: buying and building', pick('wheel', WHEEL, now.wheel)), ...SWIPE.map(([b, d]) => card(b, 'Two fingers swiped ' + d, pick(b, ACTIONS, now[b]))), lockCard]
+    : [card('ml', 'Left button', el('b', {}, 'Select, order (hold: box)')), card('mr', 'Right button (held a moment: the menu of commands)', pick('mr', RIGHT, now.mr)), ...[...MOUSE, ...SIDE].map(([b, name]) => unseen(card(b, name, pick(b, ACTIONS, now[b])), b)),
+      card('wheel', 'The wheel: buying and building, without going to the list', pick('wheel', WHEEL, now.wheel)), card('wdir', 'Which way the wheel turns the list', pick('wdir', WDIR, now.wdir)),
+      ...SWIPE.map(([b, d]) => unseen(card(b, 'Thumb wheel or wheel tilted ' + d, pick(b, ACTIONS, now[b])), b)),
+      ...Object.keys(now).filter(isMore).sort((a, b) => a.slice(1) - b.slice(1)).map(k => { const c = card(k, 'Button ' + k.slice(1), pick(k, ACTIONS, now[k])); c.querySelector('.what').append(el('button', { class: 'linky', 'data-k': 'rm-' + k, onclick: e => { e.preventDefault(); const o = { ...buttonSet(cfor) }; delete o[k]; keepButtons(o, cfor); again(); } }, 'Remove this button')); return c; }),
+      card('more', addWait ? 'Now press the new button on the mouse…' : 'A button not listed here? (mice differ)', el('button', { class: addWait ? 'go' : '', 'data-k': 'add-button', onclick: e => { e.preventDefault(); addWait = !addWait; again(); } }, addWait ? 'Waiting… (click here to stop)' : 'Add a button')),
+      lockCard];
   const box = el('div', { class: 'cards' }, ...cards);
   // a mouse button pressed over the page finds its card (the side buttons don't go Back here)
-  if (ctab === 'mouse') { const B = { 0: 'ml', 2: 'mr', 1: 'mx', 3: 'm4', 4: 'm5' }; pic.onmousedown = box.onmousedown = e => { if (e.button > 2) e.preventDefault(); if (e.target.closest('select')) return; const b = B[e.button], c = b && box.querySelector('[data-for="' + b + '"]'); if (!c) return; c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); lit(b, true); setTimeout(() => lit(b, false), 700); c.querySelector('select')?.focus(); };
-    pic.onauxclick = box.onauxclick = e => e.preventDefault(); }
+  if (ctab === 'mouse') { pageButton = i => { const b = ['ml', 'mr', 'mx', 'm4', 'm5'][i] ?? 'b' + (i + 1);
+      // a button with no card yet (the 6th and on): it gets one; "Add a button" waits for exactly that
+      if (!box.querySelector('[data-for="' + b + '"]') && isMore(b)) { addWait = false; keepButtons({ ...buttonSet(cfor), [b]: 'none' }, cfor); again(); setTimeout(() => pageButton?.(i), 50); return; }
+      if (addWait && i < 2) return; if (addWait) { addWait = false; again(); setTimeout(() => pageButton?.(i), 50); return; }
+      const c = box.querySelector('[data-for="' + b + '"]'); if (!c) return; c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); lit(b, true); setTimeout(() => lit(b, false), 700); c.querySelector('select')?.focus(); };
+    pic.onmousedown = box.onmousedown = e => { if (e.button > 2) e.preventDefault(); if (e.target.closest('select, button')) return; if (!cfor || cfor === 'pointer') markSeen('pointer', 'b' + e.button); if (cfor && cfor !== 'pointer') return; pageButton({ 0: 0, 2: 1, 1: 2, 3: 3, 4: 4 }[e.button] ?? e.button); };
+    pic.onauxclick = box.onauxclick = e => e.preventDefault(); if (!cfor || cfor === 'pointer') box.onwheel = pic.onwheel = e => { padLike(e); if (Math.abs(e.deltaX) > 4 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) markSeen('pointer', 'h'); }; }
   const tab = (k, t, icon) => el('button', { class: 'tab' + (ctab === k ? ' on' : ''), 'data-k': 'tab-' + k, 'aria-pressed': String(ctab === k), onclick: () => { ctab = k; again(); } }, svg(icon, 'ti'), t);
   const whose = el('select', { 'data-k': 'for', onchange: () => { cfor = whose.value; again(); } }, ...devices(ctab).map(([k, t]) => el('option', { value: k, selected: k === cfor }, t + (k && buttonProfiles().own[k] ? ' ★ its own' : ''))));
   const forRow = el('div', { class: 'row forrow' }, el('label', {}, 'Buttons for', whose), cfor && own ? el('button', { 'data-k': 'b-all', onclick: () => { keepButtons(null, cfor); again(); } }, 'As everybody\'s again') : '');
   return [title('Controls'), el('div', { class: 'tabs' }, tab('pad', 'Controller', ICON.pad), tab('mouse', 'Mouse', ICON.mouse)), forRow,
     cfor && !own ? el('p', { class: 'foot' }, 'Now as everybody\'s. Change one and this ' + (ctab === 'pad' ? 'controller' : 'mouse') + ' gets buttons of its own.') : '',
-    el('p', {}, ctab === 'pad' ? 'Left stick or d-pad: the pointer. Right stick: the map. The three lines (Start): the menu. Press a button on the controller to find it; left and right change it.' : 'Press a button of your mouse here to find it. Your mouse has more buttons? Its side buttons (back, forward) can be anything below.'),
+    ctab === 'mouse' ? el('div', { class: 'row kindrow' }, el('span', {}, cfor ? 'This is a' : 'Show for a'), el('div', { class: 'seg', role: 'group', 'aria-label': 'Mouse or trackpad' }, ...[['mouse', 'Mouse'], ['trackpad', 'Trackpad']].map(([k, t]) => el('button', { class: 'vw' + (kind === k ? ' on' : ''), 'aria-pressed': String(kind === k), 'data-k': 'kind-' + k, onclick: () => { if (cfor) setKind(cfor, k); else ctKind = k; again(); } }, t))),
+      el('small', { class: 'foot' }, kind === 'trackpad' ? 'Found by its name or the way it scrolls.' : 'Found on it so far: ' + ['left', 'right', seen.b1 && 'middle', seen.b3 && 'back', seen.b4 && 'front', seen.h && 'sideways scrolling'].filter(Boolean).join(', ') + '.')) : '',
+    el('p', {}, ctab === 'pad' ? 'Left stick or d-pad: the pointer. Right stick: the map. The three lines (Start): the menu. Press a button on the controller to find it; left and right change it. Circling tanks: hold RB (Q) and LT (fire anyway), press A on an enemy, then A around it; RB held, they drive round and keep firing.' : kind === 'trackpad' ? 'A trackpad has no extra buttons: two fingers swiped left or right do what is chosen below (one clear swipe, then a short pause).' : 'Press each button of your mouse here: the page shows what it has. Side buttons, a thumb wheel or a tilting wheel can each do anything below. Circling tanks: hold the front side button (Q) and the back one (fire anyway), click an enemy, then click around it; with Q held they drive round it and keep firing. Next enemy: click it, Q still held.'),
     el('div', { class: 'controls' }, pic, box),
     el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'go', onclick: () => { ctlAgain = null; back(); } }, 'Done'), el('button', { 'data-k': 'b-normal', onclick: () => { keepButtons(NORMAL, cfor); again(); } }, 'As they were'))];
 }
@@ -222,13 +244,16 @@ const nHere = () => (link?.local && !link.solo ? people.length : 1), canvasOf = 
 for (let i = 2; i < 8; i++) { const c = document.createElement('canvas'), k = document.createElement('div'); c.id = 'c' + (i + 1); k.id = 'keys' + (i + 1); k.className = 'keys'; k.hidden = true; $('burger').before(c, k); }
 // Who plays which part, chosen by pressing (setWho): whoHere[part] = { k: 'pad', i, name } | { k: 'pointer' } (this computer's pointer
 // and keyboard) | { k: 'mouse', id, name } (a mouse of its own: the Kinsman app keeps each apart). Nobody chosen: in order, as below.
-let whoHere = [], asking = 0, padWas = {}, whoRedraw = null; const chose = () => whoHere.some(Boolean), ownMice = new Map(); let GM = NATIVE?.gameMice;
+let askOne = 0, whoHere = [], asking = 0, padWas = {}, whoRedraw = null; const chose = () => whoHere.some(Boolean), ownMice = new Map(); let GM = NATIVE?.gameMice;
 const padName = p => String(p?.id || 'Controller').replace(/\s*\(.*$/, '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').trim().slice(0, 40) || 'Controller';
 function whoText(i) { const w = whoHere[i]; if (!chose() && !asking) return ''; if (!w) return asking === i + 1 ? 'press now…' : 'nobody'; if (w.k === 'pointer') return 'this mouse and the keyboard'; return w.name + (w.k === 'pad' ? ' (controller ' + (w.i + 1) + ')' : ''); }
 function claim(w) {
   if (!asking || whoHere.some(x => x && x.k === w.k && (w.k === 'pointer' || x.i === w.i && x.id === w.id))) return;
   whoHere[asking - 1] = w; asking = asking < people.length ? asking + 1 : 0; if (!asking) miceKeep(); screen?.(); whoRedraw?.();
 }
+/** one part only (its own menu): the device pressed plays there; if it played another part, the two parts swap */
+function claimOne(w) { const i = askOne - 1; if (i < 0) return; const j = whoHere.findIndex((x, n) => n !== i && x && x.k === w.k && (w.k === 'pointer' || x.i === w.i && x.id === w.id));
+  if (j >= 0) whoHere[j] = whoHere[i] ?? null; whoHere[i] = w; askOne = 0; miceKeep(); partShut(i, (w.name || 'This mouse and the keyboard') + ' plays here now.'); }
 // the mice of their own: all taken while people press (the trackpad stays with the computer), then only the chosen ones
 function miceAll() { if (!GM) return; const l = [...ownMice.values()].sort((a, b) => /internal|trackpad|built-in/i.test(a.name) - /internal|trackpad|built-in/i.test(b.name)); for (const m of l) GM.take(m.id, true); }
 function miceKeep() { if (!GM) return; for (const m of ownMice.values()) { const on = whoHere.some(w => w?.k === 'mouse' && w.id === m.id); if (m.taken !== on) GM.take(m.id, on); } }
@@ -242,10 +267,10 @@ async function localMice() {
   return { start: () => post('/mice/start', {}), take: (id, on) => post('/mice/take', { id, on }).then(x => !!x?.ok), onChange: f => { ch = f; }, onInput: f => { inp = f; } };
 }
 function hookMice() { if (!GM) return; const got = l => { ownMice.clear(); for (const m of l || []) ownMice.set(m.id, m); }; GM.onChange(l => { got(l); if (asking) screen?.(); });
-  GM.onInput((id, o) => { if (asking) { if (o.b & 1) claim({ k: 'mouse', id, name: ownMice.get(id)?.name || 'Mouse' }); return; } if (ctlAgain && (o.b & 7)) { const k = devKey('mouse', ownMice.get(id)?.name); if (ctab === 'mouse' && k !== cfor) { cfor = k; ctlAgain(); } return; } const i = whoHere.findIndex(w => w?.k === 'mouse' && w.id === id); if (i >= 0 && i < nHere()) hs[i].own(o, ownMice.get(id)?.name); });
+  GM.onInput((id, o) => { if (askOne) { if (o.b & 1) claimOne({ k: 'mouse', id, name: ownMice.get(id)?.name || 'Mouse' }); return; } for (const [i, s] of pm) if (s.dev.mouse === id) { partMouse(i, o); return; } if (asking) { if (o.b & 1) claim({ k: 'mouse', id, name: ownMice.get(id)?.name || 'Mouse' }); return; } if (ctlAgain) { const k0 = devKey('mouse', ownMice.get(id)?.name); for (const [bit, n] of [[4, 1], [8, 3], [16, 4]]) if (o.b & bit) markSeen(k0, 'b' + n); if (o.wx) markSeen(k0, 'h'); } const was = gmPrev.get(id) | 0, down = (o.b | 0) & ~was; gmPrev.set(id, o.b | 0); if (ctlAgain && down) { const k = devKey('mouse', ownMice.get(id)?.name); if (ctab === 'mouse' && k === cfor) { for (let i = 0; i < 16; i++) if (down & 1 << i) pageButton?.(i); return; } if (ctab === 'mouse' && k !== cfor) { cfor = k; ctlAgain(); } return; } const i = whoHere.findIndex(w => w?.k === 'mouse' && w.id === id); if (i >= 0 && i < nHere()) hs[i].own(o, ownMice.get(id)?.name); });
   GM.start().then(r => { got(r?.list); if ($('box')?.querySelector('.found')) screen?.(); }).catch(() => {}); }
 if (GM) hookMice(); else localMice().then(g => { if (g) { GM = g; hookMice(); } });
-setInterval(() => { if (!asking) return; for (const p of padsNow()) { const a = !!p.buttons[0]?.pressed; if (a && !padWas[p.index]) claim({ k: 'pad', i: p.index, name: padName(p) }); padWas[p.index] = a; } }, 30);
+setInterval(() => { if (askOne) { for (const p of padsNow()) { const a = !!p.buttons[0]?.pressed; if (a && !padWas[p.index]) claimOne({ k: 'pad', i: p.index, name: padName(p) }); padWas[p.index] = a; } return; } if (!asking) return; for (const p of padsNow()) { const a = !!p.buttons[0]?.pressed; if (a && !padWas[p.index]) claim({ k: 'pad', i: p.index, name: padName(p) }); padWas[p.index] = a; } }, 30);
 // what this screen has: a browser shows a controller only after one of its buttons was pressed here, so say so
 function found() { const p = padsNow().length, m = [...ownMice.values()].length; return 'Found here: ' + (p ? p + (p > 1 ? ' controllers' : ' controller') : 'no controller yet') + (GM ? ', ' + (m > 1 ? m + ' mice, each its own' : m ? '1 mouse' : 'the mouse') : '') + '. A controller that isn\'t counted: press any of its buttons.'; }
 for (const t of ['gamepadconnected', 'gamepaddisconnected']) addEventListener(t, () => { if (!game && $('box').querySelector('.found')) screen?.(); });
@@ -281,6 +306,7 @@ async function play(net = '') {
 // The menu over the game (the three lines, Start, or the button in the corner): go on, the game's own menu, or leave. It is there in every screen of the game.
 let over = false; const menuBox = $('over');
 function menuOpen(to) {
+  for (const i of [...pm.keys()]) partShut(i);
   const g = game; if (!g || over || !g.m) return; over = true; held = true; for (const h of hs) h.hold(); const many = g.net && !link?.solo; if (!many) g.pause(true);
   const main = () => { menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Menu' }, title('Red Alert'), big('Go on', '', menuShut, true),
     nHere() > 1 ? big('Who plays where', 'Give a part of the screen to another controller or mouse', () => whoScreen(main), false, ICON.split) : '', big('The game\'s own menu', 'Save, load, settings (during a mission or battle)', () => { menuShut(); setTimeout(() => game?.tap('esc'), 150); }),
@@ -288,10 +314,10 @@ function menuOpen(to) {
     big(many ? 'Leave the match' : 'Exit to the games', many ? 'It ends for the others too' : 'What is not saved is lost', () => { menuShut(); if (link?.open && !link.local) link.close(); ended(g, 0); leaveApp(); }))); menuBox.querySelector('button')?.focus(); }; main(); if (to === 'who' && nHere() > 1) whoScreen(main); menuBox.hidden = false; padUsed = true;
 }
 // ---- the Players tab: in the empty gap of the game's own top bar (between Options and the money), in every part of the screen; a click there (any mouse of that part) opens Who plays where
-const tabs = hs.map((h, i) => { const t = el('button', { class: 'ptab', hidden: true, tabIndex: -1, 'aria-label': 'Players and controls', onmousedown: e => { e.preventDefault(); e.stopPropagation(); }, onclick: e => { e.preventDefault(); wake(); menuOpen('who'); } }, 'Players'); h.onPlayers = () => menuOpen('who'); return t; });
+const tabs = hs.map((h, i) => { const t = el('button', { class: 'ptab', hidden: true, tabIndex: -1, 'aria-label': 'Players and controls', onmousedown: e => { e.preventDefault(); e.stopPropagation(); }, onclick: e => { e.preventDefault(); wake(); partOpen(i); } }, 'Players'); h.onPlayers = () => partOpen(i); return t; });
 const tabBar = c => { try { const d = c.getContext('2d').getImageData(0, 0, c.width, 14).data, w = c.width, at = (x, y) => { const k = (y * w + Math.round(x * w / 640)) * 4; return [d[k], d[k + 1], d[k + 2]]; }, grey = ([r, g, b]) => r > 60 && r < 230 && Math.abs(r - g) < 14 && Math.abs(g - b) < 14, dark = ([r, g, b]) => r + g + b < 60;
   return grey(at(80, 8)) && grey(at(40, 8)) && grey(at(400, 8)) && dark(at(200, 4)) && dark(at(280, 4)); } catch { return false; } };
-setInterval(() => { hs.forEach((h, i) => { const t = tabs[i], c = h.canvas, on = !!(h.game && !over && c.offsetParent && c.width >= 320 && tabBar(c)); h.tabOn = on; if (!on) { t.hidden = true; return; }
+setInterval(() => { hs.forEach((h, i) => { const t = tabs[i], c = h.canvas, on = !!(h.game && !over && !pm.has(i) && c.offsetParent && c.width >= 320 && tabBar(c)); h.tabOn = on; if (!on) { t.hidden = true; return; }
   if (t.parentElement !== c.parentElement) c.parentElement.append(t); const r = c.getBoundingClientRect(), pr = c.parentElement.getBoundingClientRect(), k = Math.min(r.width / c.width, r.height / c.height), ox = r.left - pr.left + (r.width - c.width * k) / 2, oy = r.top - pr.top + (r.height - c.height * k) / 2, u = k * c.width / 640;
   Object.assign(t.style, { left: ox + 168 * u + 'px', top: oy + 'px', width: 146 * u + 'px', height: 13.5 * k * c.height / 400 + 'px', fontSize: Math.max(9, 9 * u) + 'px' }); t.hidden = false; }); }, 400);
 // during a split-screen game: who has which part, and choosing again (each person presses a button); the game goes on meanwhile
@@ -304,7 +330,57 @@ function whoScreen(back) { const n = nHere(); if (!asking) whoWas = whoHere.slic
       asking ? el('button', { onclick: () => { asking = 0; whoHere = whoWas || []; miceKeep(); whoRedraw?.(); } }, 'Stop: as it was') : '', el('button', { onclick: () => { if (asking) { asking = 0; whoHere = whoWas || []; miceKeep(); } whoRedraw = null; back(); } }, 'Back'))));
     menuBox.querySelector('.go')?.focus(); })(); }
 function menuShut() { if (!over) return; over = false; ctlAgain = null; whoRedraw = null; if (asking) { asking = 0; whoHere = whoWas || whoHere; miceKeep(); } menuBox.hidden = true; menuBox.replaceChildren(); const g = game; if (g && (!g.net || link?.solo)) g.pause(false); for (const h of hs) h.go(); }
-for (const h of hs) h.onMenu = menuOpen; $('burger').onclick = e => { e.currentTarget.blur(); wake(); menuOpen(); }; $('burger').hidden = !NATIVE && !APP && !matchMedia('(pointer:coarse)').matches;
+// ---- a part's own menu (the Players tab, or Start on that part's controller, in a split game): over that part only, worked only by the
+// controller or mouse that plays there; the others play on. It holds what is that player's own; what is everybody's is in the ☰ menu.
+const pm = new Map();          // part -> { box, dev, page, at, rows, dy, note, was }
+function partDev(i) { const w = chose() ? whoHere[i] : null;
+  if (w) return { pad: w.k === 'pad' ? w.i : null, mouse: w.k === 'mouse' ? w.id : null, pointer: w.k === 'pointer', name: w.k === 'pointer' ? 'This mouse and the keyboard' : w.name };
+  const p = padsFor(i)(padsNow())[0]; return { pad: p ? p.index : null, mouse: null, pointer: !i, name: p ? padName(p) : 'This mouse and the keyboard' }; }
+const devKeyOf = d => d.pad != null ? devKey('pad', padsNow().find(p => p.index === d.pad)?.id) : d.mouse != null ? devKey('mouse', ownMice.get(d.mouse)?.name) : 'pointer';
+function partOpen(i) { if (nHere() < 2 || !game) return menuOpen(); if (over) return; if (pm.has(i)) return partShut(i); const h = hs[i];
+  const box = el('div', { class: 'pmenu', role: 'dialog', 'aria-label': 'Player ' + (i + 1) + ': own menu' }); h.canvas.parentElement.append(box);
+  const s = { box, dev: partDev(i), page: 'main', at: 0, dy: 0, note: '', was: { b: 0 } }; pm.set(i, s); h.hold(); padUsed = true;
+  for (const p of padsNow()) s.was['p' + p.index] = p.buttons.map(b => !!b?.pressed);          // what is held now is not a press in the menu
+  partDraw(i); }
+function partShut(i, say = '') { const s = pm.get(i); if (!s) return; pm.delete(i); if (askOne === i + 1) { askOne = 0; miceKeep(); } s.box.remove(); hs[i].go(); if (say) note(say); }
+function partRows(i) { const s = pm.get(i), d = s.dev, k = devKeyOf(d), set = buttonSet(k), mouse = d.pad == null, n = nHere();
+  const NAMES = { mr: 'Right button', mx: 'Middle button', m4: 'Back side button', m5: 'Front side button', wheel: 'Wheel', wdir: 'Wheel direction', sl: 'Tilt or swipe left', sr: 'Tilt or swipe right' };
+  const cyc = (b, list) => ({ t: (NAMES[b] ?? (isMore(b) ? 'Button ' + b.slice(1) : GLYPH[b]?.[0] ?? b)) + ': ', v: (list.find(a => a[0] === set[b]) ?? list[0])[1], turn: st => { const x = list.findIndex(a => a[0] === set[b]), nx = list[(x + st + list.length) % list.length][0]; keepButtons({ ...buttonSet(k), [b]: nx }, k); } });
+  if (s.page === 'ask') return [{ t: 'This computer\'s mouse and keyboard', ok: () => claimOne({ k: 'pointer' }) }, { t: 'Stop: keep it as it is', ok: () => { askOne = 0; miceKeep(); s.page = 'main'; } }];
+  if (s.page === 'buttons') { const A = ACTIONS.filter(a => a[2] !== 'cmds'), R = ACTIONS.filter(a => ['cancel', 'cmds'].includes(a[0]));
+    const l = mouse ? [cyc('mr', R), cyc('mx', A), cyc('m4', A), cyc('m5', A), cyc('wheel', WHEEL), cyc('wdir', WDIR), cyc('sl', A), cyc('sr', A), ...Object.keys(set).filter(isMore).map(b => cyc(b, A))]
+      : BUTTONS.map(([b]) => cyc(b, A));
+    return [...l, { t: 'As they were', ok: () => keepButtons(NORMAL, k) }, { t: 'Back', ok: () => { s.page = 'main'; s.at = 1; } }]; }
+  return [{ t: 'Go on', ok: () => partShut(i) }, { t: 'My buttons', sub: d.name, ok: () => { s.page = 'buttons'; s.at = 0; } },
+    ...(mouse ? [cyc('wdir', WDIR)] : []),
+    { t: 'Play with another controller or mouse', sub: 'Or hand this part to somebody else: they press a button', ok: () => { if (!chose()) autoWho(n); askOne = i + 1; padWas = {}; for (const p of padsNow()) padWas[p.index] = true; miceAll(); s.page = 'ask'; s.at = 0; } },
+    { t: 'Menu for everybody', sub: 'Save, exit, who plays where: it stops the game for all', ok: () => { partShut(i); menuOpen(); } }]; }
+function partDraw(i) { const s = pm.get(i); if (!s) return; const rows = s.rows = partRows(i); s.at = Math.max(0, Math.min(rows.length - 1, s.at)); const n = nHere();
+  const head = s.page === 'ask' ? 'Who plays here?' : s.page === 'buttons' ? 'My buttons' : 'Player ' + (i + 1) + ' · ' + place(i + 1, n);
+  const help = s.page === 'ask' ? 'Press A on the controller, or click with the mouse, that will play here. If it plays another part, the two swap.' : s.page === 'buttons' ? s.dev.name + ' · left and right change it' : 'Only ' + (s.dev.pointer ? 'this mouse and keyboard' : s.dev.name) + ' can work this menu. The others play on.';
+  s.box.replaceChildren(el('b', { class: 'ph' }, head), el('small', { class: 'pn' }, help), ...rows.map((r, n) => { const b = el('button', { class: 'pr' + (n === s.at ? ' on' : ''), tabIndex: -1, onclick: e => { e.stopPropagation(); if (!pm.get(i)?.dev.pointer) return; s.at = n; partKey(i, r.turn ? 'right' : 'ok'); }, onmouseenter: () => { if (s.dev.pointer && s.at !== n) { s.at = n; partDraw(i); } } },
+    r.turn ? el('span', {}, r.t) : el('span', {}, r.t, r.sub ? el('small', {}, r.sub) : ''), r.turn ? el('span', { class: 'pv' }, el('i', { onclick: e => { e.stopPropagation(); if (!s.dev.pointer) return; s.at = n; partKey(i, 'left'); } }, '◀'), ' ' + r.v + ' ', el('i', {}, '▶')) : ''); return b; }));
+  s.box.classList.toggle('mine', !!s.dev.pointer); partPlace(i); }
+function partPlace(i) { const s = pm.get(i); if (!s) return; const c = hs[i].canvas, r = c.getBoundingClientRect(), pr = c.parentElement.getBoundingClientRect(), k = Math.min(r.width / c.width, r.height / c.height) || 1, w = c.width * k, h = c.height * k;
+  Object.assign(s.box.style, { left: r.left - pr.left + (r.width - w) / 2 + 'px', top: r.top - pr.top + (r.height - h) / 2 + 'px', width: w + 'px', height: h + 'px', fontSize: Math.max(12, Math.min(18, w / 34)) + 'px' }); }
+function partKey(i, k) { const s = pm.get(i); if (!s) return; const r = s.rows[s.at];
+  if (k === 'up' || k === 'down') s.at = (s.at + (k === 'up' ? -1 : 1) + s.rows.length) % s.rows.length;
+  else if ((k === 'left' || k === 'right') && r?.turn) r.turn(k === 'left' ? -1 : 1);
+  else if (k === 'ok') { if (r?.turn) r.turn(1); else r?.ok?.(); }
+  else if (k === 'back') { if (s.page === 'main') return partShut(i); if (s.page === 'ask') { askOne = 0; miceKeep(); } s.page = 'main'; s.at = 0; }
+  if (pm.has(i)) partDraw(i); }
+// that part's mouse of its own: moving up and down (or the wheel) picks, left click does, right click goes back, the side buttons change
+function partMouse(i, o) { const s = pm.get(i), down = (o.b | 0) & ~s.was.b; s.was.b = o.b | 0; s.dy += (o.dy || 0) + (o.wy || 0) * 30; const st = Math.trunc(s.dy / 26); if (st) { s.dy -= st * 26; for (let n = 0; n < Math.abs(st); n++) partKey(i, st > 0 ? 'down' : 'up'); }
+  if (down & 1) partKey(i, 'ok'); if (down & 2) partKey(i, 'back'); if (down & 8) partKey(i, 'left'); if (down & 16) partKey(i, 'right'); }
+// that part's controller: d-pad or left stick, A, B; Start closes
+setInterval(() => { for (const [i, s] of pm) { if (s.dev.pad == null) continue; const p = padsNow().find(q => q.index === s.dev.pad); if (!p) continue; const was = s.was['p' + p.index] ?? [], now = p.buttons.map(b => !!b?.pressed);
+  const edge = n => now[n] && !was[n]; s.was['p' + p.index] = now; const ax = p.axes[0] ?? 0, ay = p.axes[1] ?? 0, t = performance.now(), dir = ay < -.6 ? 'up' : ay > .6 ? 'down' : ax < -.6 ? 'left' : ax > .6 ? 'right' : '';
+  if (dir && (dir !== s.stick || t - s.stickAt > 260)) { s.stick = dir; s.stickAt = t; partKey(i, dir); } else if (!dir) s.stick = '';
+  for (const [b, k] of [[12, 'up'], [13, 'down'], [14, 'left'], [15, 'right'], [0, 'ok'], [1, 'back'], [9, 'back']]) if (edge(b)) { partKey(i, k); if (!pm.has(i)) break; } } }, 40);
+// that part's keyboard (when it plays with this computer's mouse and keyboard)
+addEventListener('keydown', e => { const i = [...pm.keys()].find(n => pm.get(n).dev.pointer); if (i == null) return; const k = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', ' ': 'ok', Escape: 'back' }[e.key]; if (!k) return; e.preventDefault(); e.stopPropagation(); partKey(i, k); }, true);
+addEventListener('resize', () => { for (const i of pm.keys()) partPlace(i); });
+hs.forEach((h, i) => { h.onMenu = () => (nHere() > 1 && game && !over ? partOpen(i) : menuOpen()); }); $('burger').onclick = e => { e.currentTarget.blur(); wake(); menuOpen(); }; $('burger').hidden = !NATIVE && !APP && !matchMedia('(pointer:coarse)').matches;
 function ended(g, code, why = '') {
   if (game !== g) return; menuShut(); for (const h of hs) { h.held = null; h.game = null; } game = null; hush(); for (const x of g.parts || [g]) if (x && !x.over && x.m) x.quit(); note(''); $('game').hidden = true; $('ui').hidden = false; $('ui').style.display = ''; document.body.classList.remove('playing'); APP?.postMessage('menu'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (NATIVE?.keepAwake) NATIVE.keepAwake(false);
   const bad = code !== 0 ? 'The game stopped by itself. ' + (why || g.out.slice(-1)[0] || '') : ''; if (bad) console.warn(bad, g.out.slice(-20).join('\n'));
