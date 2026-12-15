@@ -1,6 +1,6 @@
 // Red Alert in a page: a phone, a tablet, a Mac, Windows, Linux, a Steam Deck. Alone, or together with other screens (link.js).
 // Copyright (c) 2026 Kinsman Software. GNU General Public License, version 3 or later.
-import { Game, wake, hush } from './game.js'; import { Link, clean } from './link.js'; import { Hands, PADTEXT, padsNow, buttonSet, keepButtons } from './hands.js'; import { ACTIONS, BUTTONS, NORMAL, MOUSE, SIDE, WHEEL } from './buttons.mjs'; import * as M from './maps.mjs'; import { Editor, fresh as emptyMap, chance as chanceMap, parse as readMap } from './editor.js'; import { send as sendMap, receive as getMap } from './share.mjs'; import { write } from './mapkit.mjs';
+import { Game, wake, hush } from './game.js'; import { Link, clean } from './link.js'; import { Hands, PADTEXT, padsNow, buttonSet, keepButtons, buttonProfiles } from './hands.js'; import { ACTIONS, BUTTONS, NORMAL, MOUSE, SIDE, WHEEL, devKey } from './buttons.mjs'; import * as M from './maps.mjs'; import { Editor, fresh as emptyMap, chance as chanceMap, parse as readMap } from './editor.js'; import { send as sendMap, receive as getMap } from './share.mjs'; import { write } from './mapkit.mjs';
 const $ = id => document.getElementById(id), NATIVE = window.kinsmanNative, APP = window.webkit?.messageHandlers?.kinsmanGame /* the iPhone / iPad app (ios/RokFunnel/WarGame.swift) */, Q = new URLSearchParams(location.search), TEST = ['localhost', '127.0.0.1'].includes(location.hostname);
 const DISCS = TEST && Q.get('discs') || (NATIVE?.discs ? './discs/' : 'https://archive.org/cors/red_alert_cd/'), RELAY = TEST && Q.get('relay') || undefined;
 const COLORS = [null, [1, '#6fb3ff'], [2, '#ff5b4d'], [3, '#5fd06a'], [4, '#ff9d3c'], [0, '#ffd84d'], [5, '#b7bcc6'], [6, '#4668ff'], [7, '#a9744f']], SIDES = { allies: [3, 'Allies'], soviets: [2, 'Soviets'] };       // [country or colour number in the game]
@@ -12,6 +12,7 @@ const I = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const ICON = { alone: I('<path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/>'), computer: I('<rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15h5"/>'),
   two: I('<circle cx="8.5" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5M14.5 14.2c2.6-.4 5.6.8 6.5 4.3"/>'), split: I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h18"/>'),
   map: I('<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"/>'), pad: I('<path d="M7 8h10a4 4 0 0 1 4 4l.6 4a2.5 2.5 0 0 1-4.4 1.9L15.5 16h-7l-1.7 1.9A2.5 2.5 0 0 1 2.4 16l.6-4a4 4 0 0 1 4-4z"/><path d="M7.5 11v3M6 12.5h3M15.5 12h.01M17.5 13.5h.01"/>'),
+  dice: I('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 9h.01M12 12h.01M9 15h.01M15 15h.01"/>'),
   mouse: I('<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v3"/>') };
 const title = t => el('h1', {}, t), leaveApp = () => { if (APP) return APP.postMessage('close'); location.href = NATIVE ? '../' : '/btfunnel/play/'; };
 let padUsed = false, game = null, link = null, screen = null;
@@ -53,25 +54,37 @@ const MOUSE_SVG = `<svg viewBox="0 0 200 280" role="img" aria-label="A mouse"><p
 <g class="pb" data-b="m5"><rect x="18" y="122" width="16" height="34" rx="7"/></g><g class="pb" data-b="m4"><rect x="18" y="162" width="16" height="34" rx="7"/></g></svg>`;
 const GLYPH = { a: ['A', '#3ab36a'], b: ['B', '#e64a3a'], x: ['X', '#3a7be6'], y: ['Y', '#e6b93a'], lb: ['LB'], rb: ['RB'], lt: ['LT'], rt: ['RT'], ls: ['L3'], rs: ['R3'], options: ['View'],
   ml: ['Left'], mr: ['Right'], mx: ['Middle'], m4: ['Back'], m5: ['Front'], wheel: ['Wheel'], lock: ['Keep'] };
-let ctab = 'pad';
+let ctab = 'pad', cfor = '', ctlAgain = null;          // cfor: whose buttons the page shows ('' everybody; devKey of one controller or mouse)
+/** the controllers and mice found here, for "Buttons for" */
+function devices(tab) { const l = [['', 'Everybody (unless one has its own)']], seen = new Set();
+  if (tab === 'pad') for (const p of padsNow()) { const k = devKey('pad', p.id); if (!seen.has(k)) { seen.add(k); l.push([k, padName(p)]); } }
+  else { l.push(['pointer', 'This computer\'s mouse and trackpad']); for (const m of ownMice.values()) { const k = devKey('mouse', m.name); if (!seen.has(k)) { seen.add(k); l.push([k, m.name + ' (a player of its own)']); } } }
+  for (const k of Object.keys(buttonProfiles().own)) if (k.startsWith(tab === 'pad' ? 'pad:' : 'mouse:') && !seen.has(k)) l.push([k, k.slice(k.indexOf(':') + 1) + ' (not here now)']);
+  return l; }
+// on the Controls page a button pressed on another controller shows that one's buttons
+let padSeen = {}; setInterval(() => { if (!ctlAgain || ctab !== 'pad') { padSeen = {}; return; } for (const p of padsNow()) { const k = devKey('pad', p.id), any = p.buttons.some(b => b?.pressed); if (any && !padSeen[p.index] && k !== cfor && padsNow().length > 1) { cfor = k; ctlAgain(); } padSeen[p.index] = any; } }, 60);
 function buttonsPart(again, back) {
-  const now = buttonSet(), keep = (k, v) => keepButtons({ ...buttonSet(), [k]: v });
+  ctlAgain = again; if (!devices(ctab).some(d => d[0] === cfor)) cfor = '';
+  const now = buttonSet(cfor), keep = (k, v) => { keepButtons({ ...buttonSet(cfor), [k]: v }, cfor); if (cfor && !own) again(); }, own = !!(cfor && buttonProfiles().own[cfor]);
   const pic = svg(ctab === 'pad' ? PAD_SVG : MOUSE_SVG, 'pic ' + ctab), lit = (b, on) => { for (const g of pic.querySelectorAll('[data-b="' + (b === 'wheel' ? 'mx' : b) + '"]')) g.classList.toggle('lit', on); };
   const card = (b, name, ctl) => { const g = GLYPH[b] || [b], c = el('label', { class: 'card', 'data-for': b }, el('span', { class: 'glyph' + (g[1] ? ' face' : '') + (g[0].length > 3 ? ' long' : ''), style: g[1] ? 'background:' + g[1] : '' }, g[0]), el('span', { class: 'what' }, name, ctl));
     c.onmouseenter = c.onfocusin = () => lit(b, true); c.onmouseleave = c.onfocusout = () => lit(b, false); return c; };
   const pick = (b, list, val, k = 'b-' + b) => { const s = el('select', { 'data-k': k, onchange: () => keep(b, s.value) }, ...list.map(([id, t]) => el('option', { value: id, selected: val === id }, t))); return s; };
-  const cards = ctab === 'pad' ? BUTTONS.map(([b, name]) => card(b, name, pick(b, ACTIONS, now[b])))
-    : [card('ml', 'Left button', el('b', {}, 'Select, order (hold: box)')), card('mr', 'Right button', el('b', {}, 'Cancel')), ...[...MOUSE, ...SIDE].map(([b, name]) => card(b, name, pick(b, ACTIONS, now[b]))),
+  const cards = ctab === 'pad' ? BUTTONS.map(([b, name]) => card(b, name, pick(b, ACTIONS.filter(a => a[2] !== 'cmds'), now[b])))
+    : [card('ml', 'Left button', el('b', {}, 'Select, order (hold: box)')), card('mr', 'Right button', pick('mr', ACTIONS.filter(a => ['cancel', 'cmds'].includes(a[0])), now.mr)), ...[...MOUSE, ...SIDE].map(([b, name]) => card(b, name, pick(b, ACTIONS, now[b]))),
       card('wheel', 'The wheel: buying and building, without going to the list', pick('wheel', WHEEL, now.wheel)), card('lock', 'Keep the mouse inside the game (Esc lets it go)', pick('lock', [['on', 'Yes'], ['off', 'No']], now.lock))];
   const box = el('div', { class: 'cards' }, ...cards);
   // a mouse button pressed over the page finds its card (the side buttons don't go Back here)
   if (ctab === 'mouse') { const B = { 0: 'ml', 2: 'mr', 1: 'mx', 3: 'm4', 4: 'm5' }; pic.onmousedown = box.onmousedown = e => { if (e.button > 2) e.preventDefault(); if (e.target.closest('select')) return; const b = B[e.button], c = b && box.querySelector('[data-for="' + b + '"]'); if (!c) return; c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); lit(b, true); setTimeout(() => lit(b, false), 700); c.querySelector('select')?.focus(); };
     pic.onauxclick = box.onauxclick = e => e.preventDefault(); }
   const tab = (k, t, icon) => el('button', { class: 'tab' + (ctab === k ? ' on' : ''), 'data-k': 'tab-' + k, 'aria-pressed': String(ctab === k), onclick: () => { ctab = k; again(); } }, svg(icon, 'ti'), t);
-  return [title('Controls'), el('div', { class: 'tabs' }, tab('pad', 'Controller', ICON.pad), tab('mouse', 'Mouse', ICON.mouse)),
+  const whose = el('select', { 'data-k': 'for', onchange: () => { cfor = whose.value; again(); } }, ...devices(ctab).map(([k, t]) => el('option', { value: k, selected: k === cfor }, t + (k && buttonProfiles().own[k] ? ' ★ its own' : ''))));
+  const forRow = el('div', { class: 'row forrow' }, el('label', {}, 'Buttons for', whose), cfor && own ? el('button', { 'data-k': 'b-all', onclick: () => { keepButtons(null, cfor); again(); } }, 'As everybody\'s again') : '');
+  return [title('Controls'), el('div', { class: 'tabs' }, tab('pad', 'Controller', ICON.pad), tab('mouse', 'Mouse', ICON.mouse)), forRow,
+    cfor && !own ? el('p', { class: 'foot' }, 'Now as everybody\'s. Change one and this ' + (ctab === 'pad' ? 'controller' : 'mouse') + ' gets buttons of its own.') : '',
     el('p', {}, ctab === 'pad' ? 'Left stick or d-pad: the pointer. Right stick: the map. The three lines (Start): the menu. Press a button on the controller to find it; left and right change it.' : 'Press a button of your mouse here to find it. Your mouse has more buttons? Its side buttons (back, forward) can be anything below.'),
     el('div', { class: 'controls' }, pic, box),
-    el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'go', onclick: back }, 'Done'), el('button', { 'data-k': 'b-normal', onclick: () => { keepButtons(NORMAL); again(); } }, 'As they were'))];
+    el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'go', onclick: () => { ctlAgain = null; back(); } }, 'Done'), el('button', { 'data-k': 'b-normal', onclick: () => { keepButtons(NORMAL, cfor); again(); } }, 'As they were'))];
 }
 function buttonsScreen() { screen = null; show(...buttonsPart(buttonsScreen, () => home())); }
 const JUMP = [[2, 'x'], [3, 'y'], [4, 'lb'], [5, 'rb'], [6, 'lt'], [7, 'rt'], [10, 'ls'], [11, 'rs'], [8, 'options']];
@@ -143,16 +156,44 @@ const setMap = f => { set.map = f; mem.set('map2', f); tellAll(); };
 /** the map from above, drawn into a canvas */
 function drawing(file, z, cls) { const c = el('canvas', { class: cls, 'aria-hidden': 'true' }), p = M.image(file, z); if (p) { c.width = p.w; c.height = p.h; c.getContext('2d').putImageData(new ImageData(p.rgba, p.w, p.h), 0, 0); } else { c.width = c.height = 8; } return c; }
 /** all maps of a pack as small pictures */
-let atlas = false; function allMaps(pack) {
-  atlas = true; const back = () => { atlas = false; screen?.(); }, l = M.maps(pack, armies()), now = mapNow().file, items = l.map(m => { const b = el('button', { class: m.file === now ? 'map now' : 'map', 'aria-label': m.name + ', ' + m.size, onclick: () => { atlas = false; setMap(m.file); } }, el('span', {}, m.name), el('small', {}, m.size)); b.file = m.file; return b; });
-  show(title(pack), el('div', { class: 'row', style: 'margin-bottom:12px' }, el('button', { onclick: back }, 'Back')), el('div', { class: 'maps' }, ...items));
-  const see = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { see.unobserve(e.target); e.target.prepend(drawing(e.target.file, 1, 'thumb')); } }, { rootMargin: '300px' }); for (const b of items) see.observe(b); items.find(b => b.file === now)?.focus();
+// ---- choosing a map: every map at once, as pictures or a list, found by name, maker, pack, size; the choice is kept
+let atlas = false, mapView = mem.get('mapView', 'big'); const mapQ = { text: '', pack: '', by: '', size: '', ships: '' };
+const cap = t => t ? t[0].toUpperCase() + t.slice(1) : t;
+function allMaps() {
+  atlas = true; const n = armies(), every = M.all(n), now = mapNow().file, back = () => { atlas = false; screen?.(); };
+  const uniq = f => [...new Set(every.map(f).filter(Boolean))], packs = uniq(m => m.pack), bys = uniq(m => m.by).sort((a, b) => a.localeCompare(b));
+  if (mapQ.pack && !packs.includes(mapQ.pack)) mapQ.pack = ''; if (mapQ.by && !bys.includes(mapQ.by)) mapQ.by = '';
+  const grid = el('div', { class: 'maps ' + mapView, role: 'list' }), count = el('b', { class: 'count' }), z = mapView === 'big' ? 2 : 1;
+  const see = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { see.unobserve(e.target); try { e.target.querySelector('.th').replaceChildren(drawing(e.target.file, z, 'thumb')); } catch { /* no picture */ } } }, { root: null, rootMargin: '400px' });
+  const pick = f => { atlas = false; see.disconnect(); setMap(f); };
+  let shown = [];
+  const fill = () => { const q = mapQ.text.trim().toLowerCase(); see.disconnect();
+    shown = every.filter(m => (!q || (m.name + ' ' + (m.by || '') + ' ' + m.pack).toLowerCase().includes(q)) && (!mapQ.pack || m.pack === mapQ.pack) && (!mapQ.by || m.by === mapQ.by)
+      && (!mapQ.size || m.size.startsWith(mapQ.size)) && (!mapQ.ships || (mapQ.ships === 'yes') === m.size.includes('ships')));
+    count.textContent = shown.length === every.length ? 'All ' + every.length + ' maps' : shown.length + ' of ' + every.length + ' maps';
+    const items = shown.map(m => { const b = el('button', { class: 'map' + (m.file === now ? ' now' : ''), role: 'listitem', onclick: () => pick(m.file) }, el('span', { class: 'th' }),
+      el('span', { class: 'mt' }, el('b', {}, m.name), el('small', {}, [cap(m.size), m.starts ? 'up to ' + m.starts + ' armies' : '', m.by ? 'by ' + m.by : '', m.pack].filter(Boolean).join(' · ')))); b.file = m.file; return b; });
+    grid.replaceChildren(...(items.length ? items : [el('p', {}, 'No map like that. Fewer filters?')])); for (const b of items) see.observe(b); };
+  const sel = (k, label, list) => { const x = el('select', { 'data-k': 'f-' + k, onchange: () => { mapQ[k] = x.value; fill(); } }, ...list.map(([v, t]) => el('option', { value: v, selected: mapQ[k] === v }, t))); return el('label', {}, label, x); };
+  const search = el('input', { type: 'search', 'data-k': 'f-text', placeholder: 'A name or a maker', value: mapQ.text, 'aria-label': 'Find a map', oninput: () => { mapQ.text = search.value; fill(); } });
+  const view = (v, t) => el('button', { class: 'vw' + (mapView === v ? ' on' : ''), 'aria-pressed': String(mapView === v), onclick: () => { mapView = v; mem.set('mapView', v); see.disconnect(); allMaps(); } }, t);
+  show(el('div', { class: 'maphead' }, title('Choose a map'), el('button', { onclick: back }, 'Back')),
+    el('div', { class: 'mapbar' }, el('label', { class: 'grow' }, 'Find', search), sel('pack', 'Pack', [['', 'All packs'], ...packs.map(p => [p, p])]), sel('by', 'Made by', [['', 'Anybody'], ...bys.map(b => [b, b])]),
+      sel('size', 'Size', [['', 'Any size'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]), sel('ships', 'Water', [['', 'Either'], ['yes', 'With ships'], ['no', 'Land only']])),
+    el('div', { class: 'mapbar2' }, count, el('div', { class: 'seg', role: 'group', 'aria-label': 'How to show them' }, view('big', 'Big pictures'), view('small', 'Small pictures'), view('list', 'List')),
+      el('button', { 'data-k': 'surprise', onclick: () => { if (shown.length) pick(shown[Math.floor(Math.random() * shown.length)].file); } }, 'Surprise me'),
+      mapQ.text || mapQ.pack || mapQ.by || mapQ.size || mapQ.ships ? el('button', { onclick: () => { Object.assign(mapQ, { text: '', pack: '', by: '', size: '', ships: '' }); allMaps(); } }, 'Clear filters') : ''),
+    grid);
+  fill(); const cur = [...grid.children].find(b => b.file === now); if (cur) { cur.scrollIntoView({ block: 'center' }); cur.focus({ preventScroll: true }); } else search.focus();
 }
 function mapPart(host) {
-  const m = mapNow(), n = armies(), say = el('div', {}, el('b', {}, m.name), el('p', { style: 'margin:2px 0 8px' }, [m.size[0].toUpperCase() + m.size.slice(1), m.by && 'by ' + m.by, 'white squares: where armies start'].filter(Boolean).join(' · ')));
+  const m = mapNow(), n = armies(), chance = M.isChance(m.file), say = el('div', {}, el('b', { class: 'mname' }, m.name), el('p', { style: 'margin:2px 0 10px' }, [cap(m.size), m.by && 'by ' + m.by, !chance && m.pack, 'white squares: where armies start'].filter(Boolean).join(' · ')));
   if (!host) return el('div', { class: 'choose' }, drawing(m.file, 2, 'see'), say);
-  const ps = M.packs(n), pack = el('select', { 'data-k': 'pack', onchange: () => setMap(M.maps(pack.value, n)[0].file) }, ...ps.map(([p, c]) => el('option', { value: p, selected: p === m.pack }, p + (c ? ' (' + c + ')' : '')))), l = M.maps(m.pack, n), map = el('select', { 'data-k': 'map', onchange: () => setMap(map.value) }, ...l.map(x => el('option', { value: x.file, selected: x.file === m.file }, M.isChance(x.file) ? x.size[0].toUpperCase() + x.size.slice(1) : x.name + ' (' + x.size + ')')));
-  return el('div', { class: 'choose' }, drawing(m.file, 2, 'see'), el('div', {}, say, el('div', { class: 'row' }, el('label', {}, 'Maps', pack), el('label', {}, M.isChance(m.file) ? 'Size' : 'Map', map)), el('div', { class: 'row', style: 'margin-top:10px' }, M.isChance(m.file) ? el('button', { 'data-k': 'another', onclick: () => setMap(M.another(m.file[1])) }, 'Another one') : el('button', { 'data-k': 'all', onclick: () => allMaps(m.pack) }, 'See all of these'))));
+  const sizes = chance ? el('div', { class: 'seg', role: 'group', 'aria-label': 'Size' }, ...M.maps(M.CHANCE, n).map(x => el('button', { class: 'vw' + (x.file[1] === m.file[1] ? ' on' : ''), onclick: () => setMap(M.another(x.file[1])) }, cap(x.size)))) : '';
+  return el('div', { class: 'choose' }, drawing(m.file, 2, 'see'), el('div', {}, say,
+    el('div', { class: 'row' }, el('button', { class: 'ic small', 'data-k': 'all', onclick: () => allMaps() }, svg(ICON.map, 'icon'), 'Choose a map (' + M.all(n).length + ')'),
+      el('button', { class: 'ic small', 'data-k': 'another', onclick: () => setMap(M.another(chance ? m.file[1] : 'M')) }, svg(ICON.dice, 'icon'), chance ? 'Another one' : 'A new map by chance')),
+    chance ? el('div', { style: 'margin-top:10px' }, el('label', {}, 'Size of the new map'), sizes) : ''));
 }
 /** What every screen's engine gets, word for word the same (engine/redalert/kinsman_net.cpp). */
 function spec(file = mapNow().file) {
@@ -166,7 +207,7 @@ function lobby() {
     const here = link.local && !alone, n = people.length, side = here ? '' : el('button', { 'data-k': 'side', onclick: () => { mine.side = (my?.side ?? 'allies') === 'allies' ? 'soviets' : 'allies'; mem.set('side', mine.side); me(); } }, 'You command the ' + SIDES[my?.side ?? 'allies'][1] + '. Change'),
       sides = here ? people.map(p => el('button', { 'data-k': 'side' + p.seat, onclick: () => { p.side = p.side === 'allies' ? 'soviets' : 'allies'; if (p.seat === 1) { mine.side = p.side; mem.set('side', p.side); } tellAll(); } }, place(p.seat, n) + ': ' + SIDES[p.side][1] + '. Change')) : [],
       many = here && MAXHERE > 2 ? el('label', {}, 'People on this screen', el('select', { 'data-k': 'here', onchange: e => split(+e.target.value) }, ...Array.from({ length: MAXHERE - 1 }, (_, i) => i + 2).map(k => el('option', { value: k, selected: k === n }, String(k))))) : '', crowded = vs() && !alone && foes() < 1;
-    show(title(alone ? 'Battle against the computer' : here ? (n === 2 ? 'Two people on this screen' : n + ' people on this screen') : host ? 'Your match' : 'The match'), alone ? '' : here ? el('div', {}, many, el('p', {}, (n > 4 ? 'With ' + n + ' the start takes up to a minute (every part is a whole copy of the game). ' : '') + (asking ? place(asking, n) + ': press A on its controller' + (GM ? ', or click with its mouse' : '') + '. For this computer\'s mouse and keyboard, the button below.' : chose() ? 'Each part plays with what is written next to it.' : 'Every part of the screen is one person\'s, in this order: ' + people.map(p => place(p.seat, n).toLowerCase()).join(', ') + '. The controllers go in that order too. With one controller fewer than people, the first part has the mouse and keyboard instead. Or choose: each person presses a button.')),
+    show(title(alone ? 'Battle against the computer' : here ? (n === 2 ? 'Two people on this screen' : n + ' people on this screen') : host ? 'Your match' : 'The match'), alone ? '' : here ? el('div', {}, many, el('p', {}, (n > 4 ? 'With ' + n + ' the start takes up to a minute (every part is a whole copy of the game). ' : '') + (asking ? place(asking, n) + ': press A on its controller' + (GM ? ', or click with its mouse' : '') + '. For this computer\'s mouse and keyboard, the button below.' : chose() ? 'Each part plays with what is written next to it.' : 'Every part of the screen is one person\'s, in this order: ' + people.map(p => place(p.seat, n).toLowerCase()).join(', ') + '. The controllers go in that order too' + (GM && ownMice.size > 1 ? ', then each mouse of its own' : '') + '. With too few for everybody, the first part has this computer\'s mouse and keyboard. Or choose: each person presses a button.')),
       el('p', { class: 'found' }, found()), el('div', { class: 'row', style: 'margin:10px 0' }, asking ? el('button', { class: 'go', 'data-k': 'pointer', onclick: () => claim({ k: 'pointer' }) }, place(asking, n) + ': this mouse and the keyboard') : el('button', { 'data-k': 'who', onclick: () => setWho(true) }, chose() ? 'Choose again' : 'Choose who plays where (press a button)'), asking || chose() ? el('button', { 'data-k': 'order', onclick: () => setWho(false) }, asking ? 'Stop choosing' : 'In order again') : ''), crowded ? el('p', { class: 'bad' }, 'Together against the computer: 7 people at most (the game has 8 armies).') : '') : host ? el('div', {}, el('p', {}, 'On the other screen: this game, "Play with somebody", and this code:'), el('div', { id: 'code' }, link.code.toUpperCase())) : '', alone ? '' : el('ul', { 'aria-label': 'Players' }, ...people.map(p => el('li', {}, el('i', { style: 'background:' + COLORS[p.seat][1] }), (here ? place(p.seat, n) + (chose() || asking ? ': ' + whoText(p.seat - 1) : '') : (p.name || 'Player ' + p.seat) + (p.seat === link.seat ? ' (you)' : '')), el('span', {}, SIDES[p.side][1] + (p.ready ? '' : ', getting the files'))))), el('div', { class: 'row', style: 'margin:10px 0' }, side, ...sides), f, mapPart(host),
       host ? el('div', {}, el('div', { class: 'row' }, alone ? '' : pick('How', 'mode', [['against', 'Against each other'], ['with', 'Together against the computer']]), pick('Speed', 'speed', [['5', 'Calm'], ['3', 'Normal'], ['1', 'Fast']])), vs() ? el('div', { class: 'row', style: 'margin-top:10px' }, pick('Computer armies', 'foes', [1, 2, 3, 4].map(n => [n, String(n)])), pick('Computer', 'skill', [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']])) : '') : el('p', {}, `${set.mode === 'with' ? 'Together against the computer' : 'Against each other'}. The first screen starts the match.`),
       el('div', { class: 'row', style: 'margin-top:16px' }, host && all ? el('button', { class: 'go', 'data-k': 'quick', onclick: () => start(M.another(armies() > 3 ? 'M' : 'S')) }, 'Quick game: a new map by chance') : '', host ? el('button', { class: 'go', 'data-k': 'start', disabled: !all, onclick: start }, !alone && people.length < 2 ? 'Waiting for the other screen' : vs() && !alone && foes() < 1 ? 'Too many for together' : all ? 'Start on ' + (M.isChance(mapNow().file) ? 'this new map' : mapNow().name) : 'Waiting for the files') : '', el('button', { onclick: () => home() }, 'Leave')));
@@ -181,24 +222,38 @@ const nHere = () => (link?.local && !link.solo ? people.length : 1), canvasOf = 
 for (let i = 2; i < 8; i++) { const c = document.createElement('canvas'), k = document.createElement('div'); c.id = 'c' + (i + 1); k.id = 'keys' + (i + 1); k.className = 'keys'; k.hidden = true; $('burger').before(c, k); }
 // Who plays which part, chosen by pressing (setWho): whoHere[part] = { k: 'pad', i, name } | { k: 'pointer' } (this computer's pointer
 // and keyboard) | { k: 'mouse', id, name } (a mouse of its own: the Kinsman app keeps each apart). Nobody chosen: in order, as below.
-let whoHere = [], asking = 0, padWas = {}; const chose = () => whoHere.some(Boolean), GM = NATIVE?.gameMice, ownMice = new Map();
+let whoHere = [], asking = 0, padWas = {}, whoRedraw = null; const chose = () => whoHere.some(Boolean), ownMice = new Map(); let GM = NATIVE?.gameMice;
 const padName = p => String(p?.id || 'Controller').replace(/\s*\(.*$/, '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').trim().slice(0, 40) || 'Controller';
 function whoText(i) { const w = whoHere[i]; if (!chose() && !asking) return ''; if (!w) return asking === i + 1 ? 'press now…' : 'nobody'; if (w.k === 'pointer') return 'this mouse and the keyboard'; return w.name + (w.k === 'pad' ? ' (controller ' + (w.i + 1) + ')' : ''); }
 function claim(w) {
   if (!asking || whoHere.some(x => x && x.k === w.k && (w.k === 'pointer' || x.i === w.i && x.id === w.id))) return;
-  whoHere[asking - 1] = w; asking = asking < people.length ? asking + 1 : 0; if (!asking) miceKeep(); screen?.();
+  whoHere[asking - 1] = w; asking = asking < people.length ? asking + 1 : 0; if (!asking) miceKeep(); screen?.(); whoRedraw?.();
 }
 // the mice of their own: all taken while people press (the trackpad stays with the computer), then only the chosen ones
 function miceAll() { if (!GM) return; const l = [...ownMice.values()].sort((a, b) => /internal|trackpad|built-in/i.test(a.name) - /internal|trackpad|built-in/i.test(b.name)); for (const m of l) GM.take(m.id, true); }
 function miceKeep() { if (!GM) return; for (const m of ownMice.values()) { const on = whoHere.some(w => w?.k === 'mouse' && w.id === m.id); if (m.taken !== on) GM.take(m.id, on); } }
-function setWho(on) { whoHere = []; padWas = {}; asking = on ? 1 : 0; if (on) { for (const p of padsNow()) padWas[p.index] = true; miceAll(); } else miceKeep(); screen?.(); }
-if (GM) { const got = l => { ownMice.clear(); for (const m of l || []) ownMice.set(m.id, m); }; GM.onChange(l => { got(l); if (asking) screen?.(); });
-  GM.onInput((id, o) => { if (asking) { if (o.b & 1) claim({ k: 'mouse', id, name: ownMice.get(id)?.name || 'Mouse' }); return; } const i = whoHere.findIndex(w => w?.k === 'mouse' && w.id === id); if (i >= 0 && i < nHere()) hs[i].own(o); });
-  GM.start().then(r => got(r?.list)).catch(() => {}); }
+function setWho(on) { whoHere = []; padWas = {}; asking = on ? 1 : 0; if (on) { for (const p of padsNow()) padWas[p.index] = true; miceAll(); } else miceKeep(); screen?.(); whoRedraw?.(); }
+// Without the Kinsman app: the same mice from serve.mjs on this computer (node serve.mjs, test-on-mac.sh), if it has them
+async function localMice() {
+  if (NATIVE || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
+  try { if (!(await fetch('/mice/hello', { cache: 'no-store' })).ok) return null; } catch { return null; }
+  let ch = null, inp = null; const es = new EventSource('/mice/events'); es.addEventListener('list', e => ch?.(JSON.parse(e.data))); es.addEventListener('in', e => { const [id, o] = JSON.parse(e.data); inp?.(id, o); });
+  const post = (u, b) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(x => x.json()).catch(() => null);
+  return { start: () => post('/mice/start', {}), take: (id, on) => post('/mice/take', { id, on }).then(x => !!x?.ok), onChange: f => { ch = f; }, onInput: f => { inp = f; } };
+}
+function hookMice() { if (!GM) return; const got = l => { ownMice.clear(); for (const m of l || []) ownMice.set(m.id, m); }; GM.onChange(l => { got(l); if (asking) screen?.(); });
+  GM.onInput((id, o) => { if (asking) { if (o.b & 1) claim({ k: 'mouse', id, name: ownMice.get(id)?.name || 'Mouse' }); return; } if (ctlAgain && (o.b & 7)) { const k = devKey('mouse', ownMice.get(id)?.name); if (ctab === 'mouse' && k !== cfor) { cfor = k; ctlAgain(); } return; } const i = whoHere.findIndex(w => w?.k === 'mouse' && w.id === id); if (i >= 0 && i < nHere()) hs[i].own(o, ownMice.get(id)?.name); });
+  GM.start().then(r => { got(r?.list); if ($('box')?.querySelector('.found')) screen?.(); }).catch(() => {}); }
+if (GM) hookMice(); else localMice().then(g => { if (g) { GM = g; hookMice(); } });
 setInterval(() => { if (!asking) return; for (const p of padsNow()) { const a = !!p.buttons[0]?.pressed; if (a && !padWas[p.index]) claim({ k: 'pad', i: p.index, name: padName(p) }); padWas[p.index] = a; } }, 30);
 // what this screen has: a browser shows a controller only after one of its buttons was pressed here, so say so
 function found() { const p = padsNow().length, m = [...ownMice.values()].length; return 'Found here: ' + (p ? p + (p > 1 ? ' controllers' : ' controller') : 'no controller yet') + (GM ? ', ' + (m > 1 ? m + ' mice, each its own' : m ? '1 mouse' : 'the mouse') : '') + '. A controller that isn\'t counted: press any of its buttons.'; }
 for (const t of ['gamepadconnected', 'gamepaddisconnected']) addEventListener(t, () => { if (!game && $('box').querySelector('.found')) screen?.(); });
+// nobody chose, and the Kinsman app has mice of their own: each part gets one by itself, at the start. Controllers first, in order, then
+// the mice; one mouse stays the computer's (the trackpad if there is one), and is the first part's when there are too few for everybody.
+function autoWho(n) { if (chose() || !GM || n < 2) return; const own = [...ownMice.values()].sort((a, b) => /internal|trackpad|built-in/i.test(a.name) - /internal|trackpad|built-in/i.test(b.name)).slice(0, -1);
+  if (!own.length) return; const list = [...padsNow().map(p => ({ k: 'pad', i: p.index, name: padName(p) })), ...own.map(m => ({ k: 'mouse', id: m.id, name: m.name }))];
+  whoHere = []; const first = list.length < n ? (whoHere[0] = { k: 'pointer' }, 1) : 0; for (let i = first, j = 0; i < n && j < list.length; i++, j++) whoHere[i] = list[j]; miceKeep(); }
 const padsFor = i => l => { const n = nHere(); if (n < 2) return i ? [] : l; if (chose()) { const w = whoHere[i]; return w?.k === 'pad' ? l.filter(p => p.index === w.i) : []; } if (l.length >= n) return l[i] ? [l[i]] : []; return i && l[i - 1] ? [l[i - 1]] : []; };
 const hs = Array.from({ length: 8 }, (_, i) => new Hands(canvasOf(i), keysOf(i), { pads: padsFor(i), keyboard: () => (chose() && nHere() > 1 ? whoHere[i]?.k === 'pointer' : !i), mouse: () => (chose() && nHere() > 1 ? whoHere[i]?.k === 'pointer' : !i || !padsNow().length) })), [hands, hands2] = hs;
 /** How the parts fit best: as big as they can be on this screen (640 x 400 each) */
@@ -213,7 +268,7 @@ function lay(n) { for (let i = 0; i < 8; i++) { const c = canvasOf(i), on = i < 
 addEventListener('resize', () => { if (game) lay(game.parts.length); });        // (the mouse belongs to the left half as soon as somebody has a controller)
 async function saved(dir, name, text) { const w = new Worker(URL.createObjectURL(new Blob([`onmessage=async e=>{try{const d=await(await navigator.storage.getDirectory()).getDirectoryHandle(e.data[2],{create:true});const f=await d.getFileHandle(e.data[0],{create:true});if(!(await f.getFile()).size){const h=await f.createSyncAccessHandle();h.write(new TextEncoder().encode(e.data[1]));h.flush();h.close()}}catch(x){}postMessage(1)}`], { type: 'text/javascript' }))); await new Promise(o => { w.onmessage = w.onerror = o; w.postMessage([name, text, dir]); }); w.terminate(); }
 async function play(net = '') {
-  if (game) return; screen = null; wake(); const n = net && link?.local && !link.solo ? people.length : 1, gs = []; lay(n); const { cols } = grid(n);
+  if (game) return; if (net && link?.local && !link.solo) autoWho(people.length); screen = null; wake(); const n = net && link?.local && !link.solo ? people.length : 1, gs = []; lay(n); const { cols } = grid(n);
   for (let i = 0; i < n; i++) gs.push(new Game(canvasOf(i), { seat: n > 1 ? i + 1 : link?.seat ?? 1, saves: i ? 'saved' + (i + 1) : 'saved', env: net ? { KINSMAN_NET: net } : {}, pan: n > 1 && cols > 1 ? -.7 + 1.4 * (i % cols) / (cols - 1) : 0,
     onPacket: n > 1 ? (b, to) => gs[to - 1]?.packet(b, i + 1) : (b, seat) => link?.packet(b, seat), onEnd: c => ended(g, c) }));
   const g = game = gs[0]; g.parts = gs; g.net = !!net;
@@ -227,11 +282,21 @@ async function play(net = '') {
 let over = false; const menuBox = $('over');
 function menuOpen() {
   const g = game; if (!g || over || !g.m) return; over = true; held = true; for (const h of hs) h.hold(); const many = g.net && !link?.solo; if (!many) g.pause(true);
-  menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Menu' }, title('Red Alert'), big('Go on', '', menuShut, true), big('The game\'s own menu', 'Save, load, settings (during a mission or battle)', () => { menuShut(); setTimeout(() => game?.tap('esc'), 150); }),
+  const main = () => { menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Menu' }, title('Red Alert'), big('Go on', '', menuShut, true),
+    nHere() > 1 ? big('Who plays where', 'Give a part of the screen to another controller or mouse', () => whoScreen(main), false, ICON.split) : '', big('The game\'s own menu', 'Save, load, settings (during a mission or battle)', () => { menuShut(); setTimeout(() => game?.tap('esc'), 150); }),
     big('Controller and mouse', 'See and change what the buttons do', function again() { menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Controller buttons' }, ...buttonsPart(again, menuShut))); menuBox.querySelector('select')?.focus(); }),
-    big(many ? 'Leave the match' : 'Exit to the games', many ? 'It ends for the others too' : 'What is not saved is lost', () => { menuShut(); if (link?.open && !link.local) link.close(); ended(g, 0); leaveApp(); }))); menuBox.hidden = false; menuBox.querySelector('button')?.focus(); padUsed = true;
+    big(many ? 'Leave the match' : 'Exit to the games', many ? 'It ends for the others too' : 'What is not saved is lost', () => { menuShut(); if (link?.open && !link.local) link.close(); ended(g, 0); leaveApp(); }))); menuBox.querySelector('button')?.focus(); }; main(); menuBox.hidden = false; padUsed = true;
 }
-function menuShut() { if (!over) return; over = false; menuBox.hidden = true; menuBox.replaceChildren(); const g = game; if (g && (!g.net || link?.solo)) g.pause(false); for (const h of hs) h.go(); }
+// during a split-screen game: who has which part, and choosing again (each person presses a button); the game goes on meanwhile
+let whoWas = null;
+function whoScreen(back) { const n = nHere(); if (!asking) whoWas = whoHere.slice();
+  (whoRedraw = () => { menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Who plays where' }, title('Who plays where'),
+    el('p', {}, asking ? place(asking, n) + ': press A on its controller' + (GM ? ', or click with its mouse' : '') + '. For this computer\'s mouse and keyboard, the button below.' : 'Each part plays with what is written next to it. To change: choose again, and each person presses a button on what they want to play with.'),
+    el('ul', {}, ...people.map(p => el('li', {}, el('i', { style: 'background:' + COLORS[p.seat][1] }), place(p.seat, n) + ': ' + (whoText(p.seat - 1) || 'in order (as they connected)')))),
+    el('div', { class: 'row' }, asking ? el('button', { class: 'go', 'data-k': 'pointer', onclick: () => claim({ k: 'pointer' }) }, place(asking, n) + ': this mouse and the keyboard') : el('button', { class: 'go', 'data-k': 'who', onclick: () => setWho(true) }, 'Choose again (press a button)'),
+      asking ? el('button', { onclick: () => { asking = 0; whoHere = whoWas || []; miceKeep(); whoRedraw?.(); } }, 'Stop: as it was') : '', el('button', { onclick: () => { if (asking) { asking = 0; whoHere = whoWas || []; miceKeep(); } whoRedraw = null; back(); } }, 'Back'))));
+    menuBox.querySelector('.go')?.focus(); })(); }
+function menuShut() { if (!over) return; over = false; ctlAgain = null; whoRedraw = null; if (asking) { asking = 0; whoHere = whoWas || whoHere; miceKeep(); } menuBox.hidden = true; menuBox.replaceChildren(); const g = game; if (g && (!g.net || link?.solo)) g.pause(false); for (const h of hs) h.go(); }
 for (const h of hs) h.onMenu = menuOpen; $('burger').onclick = e => { e.currentTarget.blur(); wake(); menuOpen(); }; $('burger').hidden = !NATIVE && !APP && !matchMedia('(pointer:coarse)').matches;
 function ended(g, code, why = '') {
   if (game !== g) return; menuShut(); for (const h of hs) { h.held = null; h.game = null; } game = null; hush(); for (const x of g.parts || [g]) if (x && !x.over && x.m) x.quit(); note(''); $('game').hidden = true; $('ui').hidden = false; $('ui').style.display = ''; document.body.classList.remove('playing'); APP?.postMessage('menu'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (NATIVE?.keepAwake) NATIVE.keepAwake(false);

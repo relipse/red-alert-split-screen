@@ -3,8 +3,12 @@
 import { wake } from './game.js';
 // ---- the controllers here. A Steam Deck whose Steam layout sends keys has none: then its own controls, read directly (WebHID,
 // the places as in the Linux driver hid-steam.c), or where that is not possible a controller made of those keys (as in play/index.php).
-import { act, action, clean } from './buttons.mjs';
-let set = clean((() => { try { return JSON.parse(localStorage.getItem('avs.buttons')); } catch { return null; } })()); export const buttonSet = () => set; export function keepButtons(o) { set = clean(o); try { localStorage.setItem('avs.buttons', JSON.stringify(set)); } catch { /* private window */ } }
+import { act, action, clean, profiles, setOf, devKey } from './buttons.mjs';
+// what the buttons do: everybody's, and those a controller or mouse has of its own (buttons.mjs profiles)
+let prof = profiles((() => { try { return JSON.parse(localStorage.getItem('avs.buttons')); } catch { return null; } })());
+export const buttonSet = key => setOf(prof, key); export const buttonProfiles = () => prof;
+/** keep a set: for everybody (key ''), or for one controller or mouse; null: that one does as everybody */
+export function keepButtons(o, key = '') { if (!key) prof.all = clean(o); else if (o) prof.own[key] = clean(o); else delete prof.own[key]; try { localStorage.setItem('avs.buttons', JSON.stringify(prof)); } catch { /* private window */ } }
 const DECK = !!window.kinsmanNative?.deck, raw = { pad: null, at: 0 }, held = new Set(), real = () => [...(navigator.getGamepads?.() ?? [])].filter(p => p?.connected);
 const LAYOUT = { desk: { Enter: 0, Escape: 1, Space: 3, ControlLeft: 4, AltLeft: 5, Tab: 9, ArrowUp: 12, ArrowDown: 13, ArrowLeft: 14, ArrowRight: 15 },
   wasd: { Space: 0, KeyE: 1, KeyR: 2, KeyF: 3, Escape: 9, Tab: 8, Digit1: 12, Digit3: 13, Digit4: 14, Digit2: 15, KeyW: 'u', KeyS: 'd', KeyA: 'l', KeyD: 'r' } };
@@ -47,14 +51,14 @@ export class Hands {
     const up = e => { if (e.pointerType !== 'mouse' && this.game) this.up(e); }; on(canvas, 'pointerup', up); on(canvas, 'pointercancel', up);
     on(canvas, 'mousedown', e => { wake(); e.preventDefault(); if (!this.game || !this.mouse()) return;
       // kept inside the game (Controls > Mouse): the pointer can't leave this part of the screen; Esc lets it go
-      if (set.lock === 'on' && document.pointerLockElement !== canvas && canvas.requestPointerLock && !matchMedia('(pointer:coarse)').matches) { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* not here */ } }
-      this.at(e); this.press(e.button, true); });
+      if (buttonSet('pointer').lock === 'on' && document.pointerLockElement !== canvas && canvas.requestPointerLock && !matchMedia('(pointer:coarse)').matches) { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* not here */ } }
+      this.at(e); this.press(e.button, true, 'pointer'); });
     on(canvas, 'mousemove', e => { if (this.game && this.mouse()) this.at(e); });
-    on(window, 'mouseup', e => { if (!this.game || !this.mouse() || !(this.mb & 1 << MB[e.button])) return; e.preventDefault(); this.press(e.button, false); });
+    on(window, 'mouseup', e => { if (!this.game || !this.mouse() || !(this.mb & 1 << MB[e.button])) return; e.preventDefault(); this.press(e.button, false, 'pointer'); });
     on(canvas, 'auxclick', e => e.preventDefault());                    // the side buttons are not Back and Forward here
-    on(canvas, 'wheel', e => { e.preventDefault(); if (!this.game || !this.mouse()) return; this.wy = (this.wy || 0) + (e.deltaMode ? e.deltaY * 40 : e.deltaY); const n = Math.trunc(this.wy / 50); if (n) { this.wy -= n * 50; this.wheel(-n); } }, { passive: false });
+    on(canvas, 'wheel', e => { e.preventDefault(); if (!this.game || !this.mouse()) return; this.wy = (this.wy || 0) + (e.deltaMode ? e.deltaY * 40 : e.deltaY); const n = Math.trunc(this.wy / 50); if (n) { this.wy -= n * 50; this.wheel(-n, 'pointer'); } }, { passive: false });
     on(window, 'contextmenu', e => e.preventDefault());
-    on(window, 'keydown', e => { wake(); if (!this.game || !this.kb() || e.metaKey) return; if (e.repeat) { e.preventDefault(); return; } if (this.game.code(e.code, true)) e.preventDefault(); }); on(window, 'keyup', e => { if (this.kb()) this.game?.code(e.code, false); });
+    on(window, 'keydown', e => { wake(); if (this.cm && e.key === 'Escape') { this.cmShut(); e.preventDefault(); return; } if (!this.game || !this.kb() || e.metaKey) return; if (e.repeat) { e.preventDefault(); return; } if (this.game.code(e.code, true)) e.preventDefault(); }); on(window, 'keyup', e => { if (this.kb()) this.game?.code(e.code, false); });
     on(window, 'blur', () => { if (this.game) for (const k of ['shift', 'ctrl', 'alt']) this.game.key(k, false); });
     const b = (t, label, f) => { const x = document.createElement('button'); x.textContent = t; x.setAttribute('aria-label', label); x.tabIndex = -1; on(x, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); wake(); if (this.game) f(x); }); keys.append(x); };
     b('Menu', 'Menu: go on, save, leave', () => this.onMenu?.()); b('Build', 'Show or hide the building list', () => this.click(600, 5)); b('Cancel', 'Cancel', () => { this.game.button('b', true); setTimeout(() => this.game?.button('b', false), 80); }); b('All', 'Select all here', () => this.game.tap('e')); b('Base', 'To my base', () => this.game.tap('h')); b('Stop', 'Stop', () => this.game.tap('s'));
@@ -62,22 +66,43 @@ export class Hands {
     const tick = () => { requestAnimationFrame(tick); if (this.game) this.pads(); }; tick();
   }
   /** a mouse button (0 left, 1 middle, 2 right, 3 back, 4 forward): left and right select and cancel, the others do what Controls says */
-  press(b, on) { const g = this.game, i = MB[b]; if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;
-    if (b === 0) g.button('a', on); else if (b === 2) g.button('b', on); else act(set, ['mx', 'm4', 'm5'][i - 2], on, g); }
+  press(b, on, key) { const set = buttonSet(key), g = this.game, i = MB[b]; if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;
+    const name = ['', 'mr', 'mx', 'm4', 'm5'][i];
+    if (this.cm) { if (on) { if (b === 0) this.cmRun(this.cm.at); else this.cmShut(); } return; }      // the menu of commands is open: it takes the clicks
+    if (b === 0) g.button('a', on); else if (action(set[name]).how === 'cmds') { if (on) this.cmOpen(key); } else if (b === 2) {      // right: a quick click cancels; held a moment, the menu of commands opens
+      if (on) { clearTimeout(this.rHold); this.rHold = setTimeout(() => { this.rHold = null; this.cmOpen(key); }, 380); }
+      else if (this.rHold) { clearTimeout(this.rHold); this.rHold = null; g.button('b', true); setTimeout(() => this.game === g && g.button('b', false), 40); } }
+    else act(set, name, on, g); }
+  // ---- the menu of commands (a mouse button set to it, normally none; the right one if Controls says so): at the pointer, for what is there
+  cmOpen(key) { const g = this.game; if (!g) return; this.cmShut(); const gx = this.px ?? g.w / 2, gy = this.py ?? g.h / 2, r = this.canvas.getBoundingClientRect(), k = Math.min(r.width / g.w, r.height / g.h), pr = this.canvas.parentElement.getBoundingClientRect();
+    const x = r.left - pr.left + (r.width - g.w * k) / 2 + gx * k, y = r.top - pr.top + (r.height - g.h * k) / 2 + gy * k;
+    const T = (ms, f) => setTimeout(() => { if (this.game === g) f(); }, ms), click = (t0 = 0) => { T(t0, () => { g.to(gx, gy); g.button('a', true); }); T(t0 + 80, () => g.button('a', false)); }, tap = (code, t0 = 0) => { T(t0, () => g.key(code, true)); T(t0 + 70, () => g.key(code, false)); };
+    const holdClick = code => { T(0, () => g.key(code, true)); click(40); T(200, () => g.key(code, false)); }, mode = code => { tap(code); click(120); T(320, () => { g.button('b', true); }); T(390, () => g.button('b', false)); };
+    const items = [['Attack this (fire anyway)', () => holdClick(224)], ['Go here after what they do now (Q)', () => holdClick(20)], ['Ally with whose this is (A)', () => { T(0, () => g.button('b', true)); T(60, () => g.button('b', false)); click(140); tap(4, 320); }],
+      ['Guard', () => tap(10)], ['Stop', () => tap(22)], ['Scatter', () => tap(27)], ['Sell this', () => mode(28)], ['Repair this', () => mode(23)], ['Close', () => {}]];
+    const box = document.createElement('div'); box.className = 'cmds'; box.setAttribute('role', 'menu');
+    items.forEach(([t, f], n) => { const b = document.createElement('button'); b.textContent = t; b.tabIndex = -1; b.setAttribute('role', 'menuitem'); b.onpointerdown = e => { e.preventDefault(); e.stopPropagation(); this.cmRun(n); }; b.onmouseenter = () => this.cmAt(n); box.append(b); });
+    this.canvas.parentElement.append(box); const W = pr.width, H = pr.height; box.style.left = Math.max(4, Math.min(W - box.offsetWidth - 4, x + 6)) + 'px'; box.style.top = Math.max(4, Math.min(H - box.offsetHeight - 4, y + 6)) + 'px';
+    if (document.pointerLockElement === this.canvas && key === 'pointer') document.exitPointerLock?.();
+    this.cm = { box, items, at: 0, dy: 0 }; this.cmAt(0); }
+  cmAt(n) { const c = this.cm; if (!c) return; c.at = Math.max(0, Math.min(c.items.length - 1, n)); [...c.box.children].forEach((b, i) => b.classList.toggle('on', i === c.at)); }
+  cmRun(n) { const c = this.cm; if (!c) return; this.cmShut(); c.items[n]?.[1](); }
+  cmShut() { const c = this.cm; this.cm = null; c?.box.remove(); }
   /** the wheel, n notches (up +): the building list, where Controls says */
-  wheel(n) { const g = this.game; if (!g || !n || set.wheel === 'off' || (set.wheel !== 'list' && !((this.px ?? 0) > g.w * .75))) return; this.wq = Math.min(6, (this.wq || 0) + Math.abs(n)) * Math.sign(n); if (!this.wt) this.wtick(); }
+  wheel(n, key) { const set = buttonSet(key), g = this.game; if (!g || !n || set.wheel === 'off' || (set.wheel !== 'list' && !((this.px ?? 0) > g.w * .75))) return; this.wq = Math.min(6, (this.wq || 0) + Math.abs(n)) * Math.sign(n); if (!this.wt) this.wtick(); }
   wtick() { const g = this.game; if (!g || !this.wq) { this.wt = null; this.wq = 0; return; } const d = Math.sign(this.wq); this.wq -= d; g.tap(d > 0 ? 'up' : 'down'); this.wt = setTimeout(() => this.wtick(), 90); }
   kb() { return typeof this.keyboard === 'function' ? this.keyboard() : this.keyboard; }
   /** A mouse of its own (the Kinsman app keeps each mouse apart: kinsmanNative.gameMice): it moves this part's pointer only;
    *  left = A, right = B, middle = its button in Controller buttons; the wheel over the building list scrolls it. */
-  own(o) { const g = this.game; if (!g) return; const r = this.canvas.getBoundingClientRect(), k = r.width ? Math.min(2, g.w / r.width * 1.3) : 1;
+  own(o, name) { const g = this.game, key = devKey('mouse', name); if (!g) return; const r = this.canvas.getBoundingClientRect(), k = r.width ? Math.min(2, g.w / r.width * 1.3) : 1;
     if (this.px == null) { this.px = g.w / 2; this.py = g.h / 2; }
-    if (o.dx || o.dy) { this.px = Math.max(0, Math.min(g.w - 1, this.px + o.dx * k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + o.dy * k)); g.to(this.px, this.py); }
-    const b = o.b | 0; for (const [bit, btn] of [[1, 0], [2, 2], [4, 1], [8, 3], [16, 4]]) this.press(btn, !!(b & bit));
-    if (o.wy) this.wheel(Math.round(o.wy) || Math.sign(o.wy)); }
-  use(game) { this.px = this.py = null; this.mb = 0; this.game = game; this.ax = {}; this.add = false; this.keys.hidden = !matchMedia('(pointer:coarse)').matches; for (const x of this.keys.children) x.classList.remove('on'); }
+    if (this.cm) { this.cm.dy += o.dy || 0; const st = Math.trunc(this.cm.dy / 18); if (st) { this.cm.dy -= st * 18; this.cmAt(this.cm.at + st); } }
+    else if (o.dx || o.dy) { this.px = Math.max(0, Math.min(g.w - 1, this.px + o.dx * k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + o.dy * k)); g.to(this.px, this.py); }
+    const b = o.b | 0; for (const [bit, btn] of [[1, 0], [2, 2], [4, 1], [8, 3], [16, 4]]) this.press(btn, !!(b & bit), key);
+    if (o.wy) this.wheel(Math.round(o.wy) || Math.sign(o.wy), key); }
+  use(game) { this.cmShut(); this.px = this.py = null; this.mb = 0; this.game = game; this.ax = {}; this.add = false; this.keys.hidden = !matchMedia('(pointer:coarse)').matches; for (const x of this.keys.children) x.classList.remove('on'); }
   // the platform's menu is open over the game: nothing stays held down in the game, and what closes the menu is not for the game either
-  hold() { if (document.pointerLockElement === this.canvas) document.exitPointerLock?.(); this.mb = 0; clearTimeout(this.wt); this.wt = null; this.wq = 0; const g = this.game; if (!g) return; for (const a in this.ax) if (this.ax[a]) g.axis(a, 0); this.ax = {}; for (const n in this.was) if (n !== 'menu') act(set, n, false, g); for (const n of ['a', 'b']) g.button(n, false); for (const k of ['shift', 'ctrl']) g.key(k, false); this.was = {}; this.held = g; this.game = null; }
+  hold() { this.cmShut(); if (document.pointerLockElement === this.canvas) document.exitPointerLock?.(); this.mb = 0; clearTimeout(this.wt); this.wt = null; this.wq = 0; const g = this.game, set = buttonSet(this.padKey); if (!g) return; for (const a in this.ax) if (this.ax[a]) g.axis(a, 0); this.ax = {}; for (const n in this.was) if (n !== 'menu') act(set, n, false, g); for (const n of ['a', 'b']) g.button(n, false); for (const k of ['shift', 'ctrl']) g.key(k, false); this.was = {}; this.held = g; this.game = null; }
   go() { if (!this.held) return; this.game = this.held; this.held = null; this.skip = true; }
   spot(e) { const r = this.canvas.getBoundingClientRect(), g = this.game, k = Math.min(r.width / g.w, r.height / g.h), x = (e.clientX - r.left - (r.width - g.w * k) / 2) / k, y = (e.clientY - r.top - (r.height - g.h * k) / 2) / k; return [Math.max(0, Math.min(g.w - 1, x)), Math.max(0, Math.min(g.h - 1, y))]; }
   at(e) { const g = this.game;
@@ -99,8 +124,10 @@ export class Hands {
   axis(a, v) { if (Math.abs((this.ax[a] ?? 0) - v) > .01 || (v === 0 && this.ax[a])) { this.ax[a] = v; this.game.axis(a, v); } }
   // ---- controllers: everybody here shares the pointer
   pads() {
-    const v = { lx: 0, ly: 0, rx: 0, ry: 0, rt: 0 }, now = {}; let any = false;
-    for (const p of this.mine(padsNow())) { any = true; const h = i => p.buttons[i]?.pressed || p.buttons[i]?.value > .5;
+    const v = { lx: 0, ly: 0, rx: 0, ry: 0, rt: 0 }, now = {}, mine = this.mine(padsNow()); let any = false;
+    // the buttons of this player's controller (its own, or everybody's)
+    if (mine[0]) this.padKey = devKey('pad', mine[0].id); const set = buttonSet(this.padKey);
+    for (const p of mine) { any = true; const h = i => p.buttons[i]?.pressed || p.buttons[i]?.value > .5;
       v.lx += curve(p.axes[0] ?? 0) + .7 * (h(15) - h(14) || 0); v.ly += curve(p.axes[1] ?? 0) + .7 * (h(13) - h(12) || 0); v.rx += curve(p.axes[2] ?? 0); v.ry += curve(p.axes[3] ?? 0); for (const [i, n] of [[0, 'a'], [1, 'b'], [2, 'x'], [3, 'y'], [4, 'lb'], [5, 'rb'], [6, 'lt'], [7, 'rt'], [9, 'menu'], [8, 'options'], [10, 'ls'], [11, 'rs']]) if (h(i)) now[n === 'b' && p.one ? 'menu' : n] = true; }       // (one: Steam's Desktop layout sends Esc for B and for the three lines alike. The way out matters more; a right click, L2, cancels too)
    
     if (!any && !this.had) return; this.had = any; if (this.skip) { if (Object.keys(now).length) return; this.skip = false; } if (Object.keys(now).length) wake();

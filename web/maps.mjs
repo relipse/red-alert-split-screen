@@ -10,7 +10,7 @@ async function bytes() { const at = new URL('./fanmaps.dat', import.meta.url); i
 /** The maps of the packs are there after this; without them (no connection) the others still are. */
 export const load = () => loading ??= bytes().then(t => { const d = JSON.parse(t); fan = d.maps; thumbs = d.thumbs; byFile = new Map(fan.map(m => [m.file, m])); return true; }, e => { loading = null; console.warn(String(e)); return false; });
 const MINE = 'My maps', RANDOM = 'New map by chance', OLD = 'The original maps', SHORT = /^ReLipse/, size = m => (m.w * m.h < 5200 ? 'small' : m.w * m.h < 10500 ? 'medium' : 'large'), fits = (m, n) => (m.starts || 4) >= n;       // (no marked places: the engine picks some)
-const one = m => ({ file: m.file, name: m.name, size: size(m) + (m.sea > 12 ? ', ships' : ''), by: m.by, pack: m.pack }), old = m => ({ file: m[0], name: m[1], size: m[2], by: '', pack: OLD }), chance = f => ({ file: f, name: 'Map ' + f.slice(2, 8), size: SIZES[f[1]][0], by: '', pack: RANDOM });
+const one = m => ({ file: m.file, name: m.name, size: size(m) + (m.sea > 12 ? ', ships' : ''), by: m.by, pack: m.pack, starts: m.starts || 0 }), old = m => ({ file: m[0], name: m[1], size: m[2], by: '', pack: OLD }), chance = f => ({ file: f, name: 'Map ' + f.slice(2, 8), size: SIZES[f[1]][0], by: '', pack: RANDOM });
 const drawn = {}; export const another = s => drawn[s] = randomName(s);
 // ---- maps drawn in the editor (editor.js), here or by somebody else. Their names come from what is in them, so every player's computer knows
 // the same map by the same name: U + 6 characters
@@ -25,6 +25,9 @@ export function packs(n) { const l = new Map(); for (const m of fan) if (fits(m,
 export function maps(pack, n) { return pack === MINE ? mine().filter(m => fits(m, n)).map(one) : pack === RANDOM ? Object.keys(SIZES).filter(s => SIZES[s][2] >= n).map(s => chance(drawn[s] ?? another(s))) : pack === OLD ? ORIGINAL.filter(m => m[3] >= n).map(old) : fan.filter(m => m.pack === pack && fits(m, n)).map(one); }
 /** The map of that name if n armies have room there, else null */
 export function find(file, n = 2) { file = String(file); if (isRandom(file)) { if (SIZES[file[1]][2] < n) return null; drawn[file[1]] = file; return chance(file); } const m = own.get(file) ?? byFile.get(file); if (m) return fits(m, n) ? one(m) : null; const o = ORIGINAL.find(x => x[0] === file); return o && o[3] >= n ? old(o) : null; }
+/** Every map for n armies, of every pack (not those by chance): for the map chooser */
+export const all = n => packs(n).filter(p => p[0] !== RANDOM).flatMap(([p]) => maps(p, n));
+export const CHANCE = RANDOM;
 export const first = n => { const p = packs(n).find(x => x[0] !== MINE); return maps(p[0], n)[0]; };
 export const isChance = file => isRandom(file);
 /** The map file for the engine, or null: the original ones are on the disc */

@@ -7,9 +7,10 @@ Linux, a Steam Deck, an iPhone, iPad or Android phone. Unofficial; not made, app
 
 > **🖱️🖱️ MULTIPLE MICE ARE SUPPORTED!** Plug in several mice and each one is a player of its own, with its own pointer in its own
 > part of the screen: everybody clicks, selects and orders at the same time. Side buttons and the wheel work too (to my base, scrolling
-> the building list; change them under Controls). This needs the free [Kinsman app](https://kinsman.cc/tv/download/) (Mac, Windows,
-> Linux), which reads each mouse on its own; a plain web browser joins all mice into one pointer. On a Mac, allow it once under
-> System Settings > Privacy & Security > Input Monitoring.
+> the building list; change them under Controls). A web browser alone joins all mice into one pointer, so something must read them one
+> by one: **`./test-on-mac.sh` (or `node serve.mjs`) does** (`mice/`: Mac, Windows, Linux), and so does the free
+> [Kinsman app](https://kinsman.cc/tv/download/). On a Mac, allow it once under System Settings > Privacy & Security > Input Monitoring
+> (Terminal for `test-on-mac.sh`). Then: Split screen on this screen; the mice are handed out by themselves, or "Choose who plays where".
 
 - **Play alone:** the missions of both sides, or a battle against the computer on 400 maps (or a new one made by chance).
 - **Split screen on one screen:** 2 to 8 people, each with a part of the screen and a whole copy of the game (they play over a network
@@ -23,7 +24,8 @@ fetches them from the Internet Archive when the player says so, and the browser 
 ## Try it on a Mac (or any computer with Node.js 18+)
     ./test-on-mac.sh            # serves web/ at http://127.0.0.1:8123/ and opens it
     node serve.mjs 8123         # the same, without opening a browser (Windows, Linux)
-The page must be **cross-origin isolated** (the engine uses threads): `serve.mjs` sends the two headers. Opening `web/index.html` as a
+The page must be **cross-origin isolated** (the engine uses threads): `serve.mjs` sends the two headers. It also reads every mouse on its own
+for the page (only for pages from this computer); `NO_MICE=1` leaves that out. Linux: be in the `input` group (`sudo usermod -aG input $USER`). Opening `web/index.html` as a
 file does not work.
 
 ## Put it on a site
