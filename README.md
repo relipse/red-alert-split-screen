@@ -1,7 +1,15 @@
 # Allies vs Soviets: Red Alert (1996) in a web browser
 
+![Two players in split screen on one TV: the Allies on the left, the Soviets on the right](docs/split-screen-on-tv.png)
+
 The real-time strategy game, built from the source code Electronic Arts published, running as WebAssembly in a page: on a Mac, Windows,
 Linux, a Steam Deck, an iPhone, iPad or Android phone. Unofficial; not made, approved or supported by Electronic Arts.
+
+> **🖱️🖱️ MULTIPLE MICE ARE SUPPORTED!** Plug in several mice and each one is a player of its own, with its own pointer in its own
+> part of the screen: everybody clicks, selects and orders at the same time. Side buttons and the wheel work too (to my base, scrolling
+> the building list; change them under Controls). This needs the free [Kinsman app](https://kinsman.cc/tv/download/) (Mac, Windows,
+> Linux), which reads each mouse on its own; a plain web browser joins all mice into one pointer. On a Mac, allow it once under
+> System Settings > Privacy & Security > Input Monitoring.
 
 - **Play alone:** the missions of both sides, or a battle against the computer on 400 maps (or a new one made by chance).
 - **Split screen on one screen:** 2 to 8 people, each with a part of the screen and a whole copy of the game (they play over a network
