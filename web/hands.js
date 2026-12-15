@@ -3,7 +3,7 @@
 import { wake } from './game.js';
 // ---- the controllers here. A Steam Deck whose Steam layout sends keys has none: then its own controls, read directly (WebHID,
 // the places as in the Linux driver hid-steam.c), or where that is not possible a controller made of those keys (as in play/index.php).
-import { act, action, clean, profiles, setOf, devKey } from './buttons.mjs';
+import { act, action, clean, profiles, setOf, devKey, SPEEDS } from './buttons.mjs';
 // what the buttons do: everybody's, and those a controller or mouse has of its own (buttons.mjs profiles)
 let prof = profiles((() => { try { return JSON.parse(localStorage.getItem('avs.buttons')); } catch { return null; } })());
 // what each mouse turned out to be: a trackpad or a mouse, and which buttons were pressed on it (so the page shows what it has)
@@ -114,7 +114,7 @@ export class Hands {
   kb() { return typeof this.keyboard === 'function' ? this.keyboard() : this.keyboard; }
   /** A mouse of its own (the Kinsman app keeps each mouse apart: kinsmanNative.gameMice): it moves this part's pointer only;
    *  left = A, right = B, middle = its button in Controller buttons; the wheel over the building list scrolls it. */
-  own(o, name) { const g = this.game, key = devKey('mouse', name); if (!g) return; const r = this.canvas.getBoundingClientRect(), k = r.width ? Math.min(2, g.w / r.width * 1.3) : 1;
+  own(o, name) { const g = this.game, key = devKey('mouse', name); if (!g) return; const r = this.canvas.getBoundingClientRect(), k = (r.width ? Math.min(2, g.w / r.width * 1.3) : 1) * (SPEEDS[buttonSet(key).speed] ?? 1);
     if (this.px == null) { this.px = g.w / 2; this.py = g.h / 2; }
     if (this.cm) { this.cm.dy += o.dy || 0; const st = Math.trunc(this.cm.dy / 18); if (st) { this.cm.dy -= st * 18; this.cmAt(this.cm.at + st); } }
     else if (o.dx || o.dy) { this.px = Math.max(0, Math.min(g.w - 1, this.px + o.dx * k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + o.dy * k)); g.to(this.px, this.py); }
@@ -132,7 +132,7 @@ export class Hands {
   spot(e) { const r = this.canvas.getBoundingClientRect(), g = this.game, k = Math.min(r.width / g.w, r.height / g.h), x = (e.clientX - r.left - (r.width - g.w * k) / 2) / k, y = (e.clientY - r.top - (r.height - g.h * k) / 2) / k; return [Math.max(0, Math.min(g.w - 1, x)), Math.max(0, Math.min(g.h - 1, y))]; }
   at(e) { const g = this.game;
     if (document.pointerLockElement === this.canvas) { const r = this.canvas.getBoundingClientRect(), k = Math.min(r.width / g.w, r.height / g.h) || 1; if (this.px == null) { this.px = g.w / 2; this.py = g.h / 2; }
-      if (e.type === 'mousemove') { this.px = Math.max(0, Math.min(g.w - 1, this.px + e.movementX / k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + e.movementY / k)); } g.to(this.px, this.py); return; }
+      if (e.type === 'mousemove') { const f = SPEEDS[buttonSet('pointer').speed] ?? 1; this.px = Math.max(0, Math.min(g.w - 1, this.px + e.movementX * f / k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + e.movementY * f / k)); } g.to(this.px, this.py); return; }
     const [x, y] = this.spot(e); this.px = x; this.py = y; g.to(x, y); }
   click(x, y) { const g = this.game; g.to(x, y); setTimeout(() => g.button('a', true), 50); setTimeout(() => g.button('a', false), 130); setTimeout(() => this.rest(), 260); }
   // a finger that left does not leave the pointer at the edge, where the map would go on scrolling
@@ -157,6 +157,7 @@ export class Hands {
    
     if (!any && !this.had) return; this.had = any; if (this.skip) { if (Object.keys(now).length) return; this.skip = false; } if (Object.keys(now).length) wake();
     for (const n in now) if (n !== 'menu' && action(set[n]).how === 'fast') v.rt = 1;
+    const f = SPEEDS[set.speed] ?? 1; v.lx *= f; v.ly *= f;          // this player's pointer speed
     if (!this.two) for (const a in v) this.axis(a, Math.max(-1, Math.min(1, v[a])));
     const g = this.game; for (const n of ['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'ls', 'rs', 'options', 'menu']) { const a = !!now[n]; if (a === !!this.was[n]) continue; if (n === 'menu') { if (a) { this.was = now; this.onMenu?.(); return; } } else act(set, n, a, g); } this.was = now;
   }

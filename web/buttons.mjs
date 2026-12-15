@@ -15,7 +15,9 @@ export const SWIPE = [['sl', 'left'], ['sr', 'right']];
 export const WHEEL = [['near', 'Over the building list: scrolls it'], ['list', 'Anywhere: scrolls the building list'], ['off', 'Nothing']];
 /** which way the wheel turns the list: 'normal' = the wheel turned away from you scrolls up */
 export const WDIR = [['normal', 'Turned up: the list goes up'], ['reverse', 'The other way round']];
-const EXTRA = { wheel: WHEEL.map(w => w[0]), lock: ['on', 'off'], wdir: WDIR.map(w => w[0]) };
+/** how fast this player's pointer moves (a controller, a mouse of its own, a mouse kept inside the game) */
+export const SPEED = [['normal', 'Normal'], ['slow', 'Slow'], ['fast', 'Fast'], ['faster', 'Faster']], SPEEDS = { slow: 0.6, normal: 1, fast: 1.5, faster: 2.2 };
+const EXTRA = { wheel: WHEEL.map(w => w[0]), lock: ['on', 'off'], wdir: WDIR.map(w => w[0]), speed: SPEED.map(w => w[0]) };
 /** buttons a mouse may have beyond the usual five (added on the Mouse page): b6 to b16 */
 export const isMore = k => /^b([6-9]|1[0-6])$/.test(k);
 const by = new Map(ACTIONS.map(a => [a[0], a]));
