@@ -1,0 +1,249 @@
+// Red Alert in a page: a phone, a tablet, a Mac, Windows, Linux, a Steam Deck. Alone, or together with other screens (link.js).
+// Copyright (c) 2026 Kinsman Software. GNU General Public License, version 3 or later.
+import { Game, wake, hush } from './game.js'; import { Link, clean } from './link.js'; import { Hands, PADTEXT, padsNow, buttonSet, keepButtons } from './hands.js'; import { ACTIONS, BUTTONS, NORMAL, MOUSE, SIDE, WHEEL } from './buttons.mjs'; import * as M from './maps.mjs'; import { Editor, fresh as emptyMap, chance as chanceMap, parse as readMap } from './editor.js'; import { send as sendMap, receive as getMap } from './share.mjs'; import { write } from './mapkit.mjs';
+const $ = id => document.getElementById(id), NATIVE = window.kinsmanNative, APP = window.webkit?.messageHandlers?.kinsmanGame /* the iPhone / iPad app (ios/RokFunnel/WarGame.swift) */, Q = new URLSearchParams(location.search), TEST = ['localhost', '127.0.0.1'].includes(location.hostname);
+const DISCS = TEST && Q.get('discs') || (NATIVE?.discs ? './discs/' : 'https://archive.org/cors/red_alert_cd/'), RELAY = TEST && Q.get('relay') || undefined;
+const COLORS = [null, [1, '#6fb3ff'], [2, '#ff5b4d'], [3, '#5fd06a'], [4, '#ff9d3c'], [0, '#ffd84d'], [5, '#b7bcc6'], [6, '#4668ff'], [7, '#a9744f']], SIDES = { allies: [3, 'Allies'], soviets: [2, 'Soviets'] };       // [country or colour number in the game]
+const el = (t, o = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(o)) if (k.startsWith('on')) e[k] = v; else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v); e.append(...kids.filter(x => x != null && x !== '')); return e; };
+const mem = { get: (k, d) => { try { return localStorage.getItem('avs.' + k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('avs.' + k, v); } catch { /* private window */ } } };
+const big = (t, small, f, go, icon) => el('button', { class: (go ? 'go' : '') + (icon ? ' ic' : ''), onclick: f }, icon ? svg(icon, 'icon') : '', el('span', {}, t, small ? el('small', {}, small) : '')), note = (t, ms = 5000) => { $('note').textContent = t; clearTimeout(note.t); if (t) note.t = setTimeout(() => { $('note').textContent = ''; }, ms); };
+function show(...kids) { const had = document.activeElement?.dataset?.k; $('box').replaceChildren(...kids.filter(x => x != null && x !== '')); const f = had && $('box').querySelector(`[data-k="${had}"]`); if (f) f.focus(); else if (padUsed) $('box').querySelector('button.go:not(:disabled),button:not(:disabled)')?.focus(); }
+const I = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON = { alone: I('<path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/>'), computer: I('<rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15h5"/>'),
+  two: I('<circle cx="8.5" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5M14.5 14.2c2.6-.4 5.6.8 6.5 4.3"/>'), split: I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M3 12h18"/>'),
+  map: I('<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"/>'), pad: I('<path d="M7 8h10a4 4 0 0 1 4 4l.6 4a2.5 2.5 0 0 1-4.4 1.9L15.5 16h-7l-1.7 1.9A2.5 2.5 0 0 1 2.4 16l.6-4a4 4 0 0 1 4-4z"/><path d="M7.5 11v3M6 12.5h3M15.5 12h.01M17.5 13.5h.01"/>'),
+  mouse: I('<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v3"/>') };
+const title = t => el('h1', {}, t), leaveApp = () => { if (APP) return APP.postMessage('close'); location.href = NATIVE ? '../' : '/btfunnel/play/'; };
+let padUsed = false, game = null, link = null, screen = null;
+
+// ---------------------------------------------------------------- the game's own files
+const disc = new Worker(new URL('./disc.js', import.meta.url), { type: 'module' }), files = { ready: false, st: 'look', done: 0, all: 110289188, why: '' }, MB = n => Math.round(n / 1e6);
+disc.onmessage = e => { const m = e.data; Object.assign(files, m, { st: m.st === 'look' ? 'idle' : m.st }); if (m.st === 'got' || m.ready) { files.ready = true; files.st = 'got'; navigator.storage?.persist?.().catch(() => {}); warm(); } if (link) me(); screen?.(); };
+disc.onerror = () => { files.st = 'fail'; files.why = 'This browser is too old for the game.'; screen?.(); };
+const warm = () => { for (const f of ['vanillara.wasm', 'vanillara.js']) fetch(new URL(f, import.meta.url)).then(r => r.arrayBuffer()).catch(() => {}); };
+const getFiles = () => { files.st = 'get'; disc.postMessage({ cmd: 'get', url: DISCS }); if (NATIVE?.keepAwake) NATIVE.keepAwake(true); else navigator.wakeLock?.request('screen').catch(() => {}); screen?.(); };
+function filesPart() {
+  if (files.ready) return null; const pct = Math.floor(files.done / files.all * 100);
+  if (files.st === 'look') return el('p', {}, 'One moment…');
+  if (files.st === 'get' || files.st === 'again' || files.st === 'check') return el('div', {}, el('p', { role: 'status' }, files.st === 'check' ? 'Checking the files…' : files.st === 'again' ? 'The connection broke off. Trying again…' : files.done < files.all ? `Getting the game's files: ${MB(files.done)} of ${MB(files.all)} MB` : 'Almost there…'), el('progress', { max: 100, value: pct, 'aria-label': 'Download' }), el('p', {}, 'Keep this page open. It is only needed once.'));
+  return el('div', {}, files.st === 'fail' ? el('p', { class: 'bad', role: 'alert' }, files.why) : '', el('p', {}, 'The game needs the files of its original disc once. Their makers gave them away as freeware; they come from the Internet Archive. ' + (NATIVE?.discs ? 'About 110 MB.' : 'They take 110 MB here, but a browser has to read through the disc for them (about 550 MB): use Wi-Fi.')), el('div', { class: 'col' }, big(files.done > 0 && files.done < files.all ? 'Go on with the download' : 'Get the files', '', getFiles, true)));
+}
+
+// ---------------------------------------------------------------- first screen
+function home(why = '') { if (chose() || asking) setWho(false);
+  atlas = false; waits?.close(); waits = null; link?.close(); link = null; document.body.classList.remove('playing');
+  (screen = () => { const f = filesPart(); show(title('Red Alert'), el('p', {}, 'Build a base, gather ore and command an army.'), why ? el('p', { class: 'bad', role: 'alert' }, why) : '', f,
+    f ? '' : el('div', { class: 'col' }, big('Play alone', 'The missions of both sides', () => play(), true, ICON.alone), big('Battle against the computer', 'Choose from 400 maps, or get a new one by chance', solo, false, ICON.computer), big('Play with somebody', 'Each on their own screen, in the same room or another', together, false, ICON.two), big(MAXHERE > 2 ? 'Split screen on this screen' : 'Two people on this screen', MAXHERE > 2 ? '2 to 8 people, each with a controller (one may use the mouse and keyboard)' : 'Split screen: two controllers, or one controller and the mouse', () => split(), false, ICON.split), big('Map editor', 'Draw your own maps, and send them to the TV', () => myMaps(), false, ICON.map)), f ? '' : el('p', { class: 'foot' }, 'Phone: tap to select and order, drag for a box, two fingers move the map. ' + PADTEXT),
+    el('div', { class: 'row', style: 'margin-top:16px' }, el('button', { class: 'ic small', onclick: buttonsScreen }, svg(ICON.pad, 'icon'), 'Controller and mouse'), el('button', { onclick: leaveApp }, 'Back to the games')), el('p', { class: 'foot' }, 'Made from the source code Electronic Arts published (GPL 3) and Vanilla Conquer. Not made or supported by Electronic Arts. ', 'Maps: made by players in the 1990s, kept by the Red Alert Archive. ', el('a', { href: 'https://kinsman.cc/btfunnel/games/alliesvssoviets/alliesvssoviets-source-1.3.0.tar.gz', target: '_blank', rel: 'noopener' }, 'Source code'))); })();
+}
+
+// ---------------------------------------------------------------- what the controller's buttons do
+// Controls: a picture of the controller and of the mouse; each button a card with what it does (pressing one finds its card)
+const svg = (t, cls = '') => { const x = el('span', { class: cls }); x.innerHTML = t; return x; };
+const PAD_SVG = `<svg viewBox="0 0 400 240" role="img" aria-label="A controller"><g class="pb" data-b="lt"><rect x="70" y="6" width="80" height="22" rx="10"/><text x="110" y="22">LT</text></g><g class="pb" data-b="rt"><rect x="250" y="6" width="80" height="22" rx="10"/><text x="290" y="22">RT</text></g>
+<g class="pb" data-b="lb"><rect x="60" y="32" width="100" height="16" rx="8"/><text x="110" y="45">LB</text></g><g class="pb" data-b="rb"><rect x="240" y="32" width="100" height="16" rx="8"/><text x="290" y="45">RB</text></g>
+<path class="body" d="M90 52H310C360 52 392 90 396 150C400 205 372 232 345 226C318 220 300 185 280 178H120C100 185 82 220 55 226C28 232 0 205 4 150C8 90 40 52 90 52Z"/>
+<g class="pb" data-b="ls"><circle cx="110" cy="105" r="26"/><circle cx="110" cy="105" r="16" class="in"/></g><g class="pb" data-b="rs"><circle cx="252" cy="158" r="26"/><circle cx="252" cy="158" r="16" class="in"/></g>
+<path class="fixed" d="M140 140h20v18h18v20h-18v18h-20v-18h-18v-20h18z"/><g class="pb" data-b="options"><rect x="164" y="92" width="26" height="14" rx="7"/></g><g class="fixed"><rect x="210" y="92" width="26" height="14" rx="7"/></g>
+<g class="pb face" data-b="y"><circle cx="300" cy="80" r="13" style="fill:#e6b93a"/><text x="300" y="85">Y</text></g><g class="pb face" data-b="x"><circle cx="274" cy="105" r="13" style="fill:#3a7be6"/><text x="274" y="110">X</text></g>
+<g class="pb face" data-b="b"><circle cx="326" cy="105" r="13" style="fill:#e64a3a"/><text x="326" y="110">B</text></g><g class="pb face" data-b="a"><circle cx="300" cy="130" r="13" style="fill:#3ab36a"/><text x="300" y="135">A</text></g></svg>`;
+const MOUSE_SVG = `<svg viewBox="0 0 200 280" role="img" aria-label="A mouse"><path class="body" d="M100 10C150 10 170 50 170 110V190C170 240 140 270 100 270C60 270 30 240 30 190V110C30 50 50 10 100 10Z"/>
+<g class="pb" data-b="ml"><path d="M98 13C56 14 34 50 33 112H98Z"/></g><g class="pb" data-b="mr"><path d="M102 13C144 14 166 50 167 112H102Z"/></g>
+<g class="pb" data-b="mx"><rect x="89" y="38" width="22" height="50" rx="11"/><path class="in" d="M100 48v30M93 55l7-7 7 7M93 71l7 7 7-7"/></g>
+<g class="pb" data-b="m5"><rect x="18" y="122" width="16" height="34" rx="7"/></g><g class="pb" data-b="m4"><rect x="18" y="162" width="16" height="34" rx="7"/></g></svg>`;
+const GLYPH = { a: ['A', '#3ab36a'], b: ['B', '#e64a3a'], x: ['X', '#3a7be6'], y: ['Y', '#e6b93a'], lb: ['LB'], rb: ['RB'], lt: ['LT'], rt: ['RT'], ls: ['L3'], rs: ['R3'], options: ['View'],
+  ml: ['Left'], mr: ['Right'], mx: ['Middle'], m4: ['Back'], m5: ['Front'], wheel: ['Wheel'], lock: ['Keep'] };
+let ctab = 'pad';
+function buttonsPart(again, back) {
+  const now = buttonSet(), keep = (k, v) => keepButtons({ ...buttonSet(), [k]: v });
+  const pic = svg(ctab === 'pad' ? PAD_SVG : MOUSE_SVG, 'pic ' + ctab), lit = (b, on) => { for (const g of pic.querySelectorAll('[data-b="' + (b === 'wheel' ? 'mx' : b) + '"]')) g.classList.toggle('lit', on); };
+  const card = (b, name, ctl) => { const g = GLYPH[b] || [b], c = el('label', { class: 'card', 'data-for': b }, el('span', { class: 'glyph' + (g[1] ? ' face' : '') + (g[0].length > 3 ? ' long' : ''), style: g[1] ? 'background:' + g[1] : '' }, g[0]), el('span', { class: 'what' }, name, ctl));
+    c.onmouseenter = c.onfocusin = () => lit(b, true); c.onmouseleave = c.onfocusout = () => lit(b, false); return c; };
+  const pick = (b, list, val, k = 'b-' + b) => { const s = el('select', { 'data-k': k, onchange: () => keep(b, s.value) }, ...list.map(([id, t]) => el('option', { value: id, selected: val === id }, t))); return s; };
+  const cards = ctab === 'pad' ? BUTTONS.map(([b, name]) => card(b, name, pick(b, ACTIONS, now[b])))
+    : [card('ml', 'Left button', el('b', {}, 'Select, order (hold: box)')), card('mr', 'Right button', el('b', {}, 'Cancel')), ...[...MOUSE, ...SIDE].map(([b, name]) => card(b, name, pick(b, ACTIONS, now[b]))),
+      card('wheel', 'The wheel: buying and building, without going to the list', pick('wheel', WHEEL, now.wheel)), card('lock', 'Keep the mouse inside the game (Esc lets it go)', pick('lock', [['on', 'Yes'], ['off', 'No']], now.lock))];
+  const box = el('div', { class: 'cards' }, ...cards);
+  // a mouse button pressed over the page finds its card (the side buttons don't go Back here)
+  if (ctab === 'mouse') { const B = { 0: 'ml', 2: 'mr', 1: 'mx', 3: 'm4', 4: 'm5' }; pic.onmousedown = box.onmousedown = e => { if (e.button > 2) e.preventDefault(); if (e.target.closest('select')) return; const b = B[e.button], c = b && box.querySelector('[data-for="' + b + '"]'); if (!c) return; c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); lit(b, true); setTimeout(() => lit(b, false), 700); c.querySelector('select')?.focus(); };
+    pic.onauxclick = box.onauxclick = e => e.preventDefault(); }
+  const tab = (k, t, icon) => el('button', { class: 'tab' + (ctab === k ? ' on' : ''), 'data-k': 'tab-' + k, 'aria-pressed': String(ctab === k), onclick: () => { ctab = k; again(); } }, svg(icon, 'ti'), t);
+  return [title('Controls'), el('div', { class: 'tabs' }, tab('pad', 'Controller', ICON.pad), tab('mouse', 'Mouse', ICON.mouse)),
+    el('p', {}, ctab === 'pad' ? 'Left stick or d-pad: the pointer. Right stick: the map. The three lines (Start): the menu. Press a button on the controller to find it; left and right change it.' : 'Press a button of your mouse here to find it. Your mouse has more buttons? Its side buttons (back, forward) can be anything below.'),
+    el('div', { class: 'controls' }, pic, box),
+    el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'go', onclick: back }, 'Done'), el('button', { 'data-k': 'b-normal', onclick: () => { keepButtons(NORMAL); again(); } }, 'As they were'))];
+}
+function buttonsScreen() { screen = null; show(...buttonsPart(buttonsScreen, () => home())); }
+const JUMP = [[2, 'x'], [3, 'y'], [4, 'lb'], [5, 'rb'], [6, 'lt'], [7, 'rt'], [10, 'ls'], [11, 'rs'], [8, 'options']];
+
+// ---------------------------------------------------------------- maps drawn here (editor.js): kept by the browser, with what was drawn last
+const OWN = (() => { try { return JSON.parse(mem.get('mine', '[]')).filter(t => typeof t === 'string'); } catch { return []; } })(); for (const t of OWN) try { M.put(t); } catch { /* not a map */ }
+function keepMine() { const t = JSON.stringify(M.mine().map(m => m.text)); try { localStorage.setItem('avs.mine', t); } catch { throw new Error('There is no room left here for another map. Delete one first.'); } }
+function addMine(text) { const f = M.put(text); try { keepMine(); } catch (e) { M.drop(f); throw e; } return f; }
+let editor = null, editing = null, waits = null;        // editing: the file of the map being changed ('' a new one), null: nobody is drawing
+function draw(m, file = '') {
+  screen = null; editing = file; wake(); editor ??= new Editor($('edit'), {
+    draft: t => mem.set('draft', JSON.stringify({ text: t, file: editing })),
+    save: x => { const was = editing, f = addMine(write(x)); if (was && was !== f) { M.drop(was); if (set.map === was) set.map = f; keepMine(); } editing = f; mem.set('draft', ''); return f; },
+    test: f => { shut(); set.map = f; mem.set('map2', f); solo(); }, send: f => { shut(); sendScreen(f); }, leave: () => { mem.set('draft', ''); shut(); myMaps(); } });
+  const shut = () => { editor.stop(); editing = null; $('ui').hidden = false; $('ui').style.display = ''; held = true; }; editor.hooks.shut = shut; editor.fresh = true; $('ui').hidden = true; $('ui').style.display = 'none'; editor.start(m);
+}
+const back = f => el('div', { class: 'row', style: 'margin-top:18px' }, el('button', { onclick: f }, 'Back'));
+function myMaps(why = '') {
+  waits?.close(); waits = null; screen = null; let sure = ''; let draft = null; try { draft = JSON.parse(mem.get('draft', '') || 'null'); } catch { /* none */ }
+  const paint = () => show(title('Map editor'), el('p', {}, 'Draw your own battle maps, alone or together, and play on them.'), why ? el('p', { role: 'status' }, why) : '', el('div', { class: 'col' }, draft?.text ? big('Go on with the last drawing', 'It was not saved yet', () => draw(readMap(draft.text), M.find(draft.file, 1) ? draft.file : ''), true) : '', big('New map', 'Empty, by chance, or from one that is there', newMap, !draft?.text), big('Get a map from another device', 'It gets a code from this one', getScreen)),
+    el('h2', {}, 'My maps'), M.mine().length ? el('div', { class: 'mine' }, ...M.mine().map(m => el('div', { class: 'own' }, drawing(m.file, 1, 'thumb'), el('b', {}, m.name), el('small', {}, 'up to ' + m.starts + ' armies'), el('div', { class: 'row' }, el('button', { 'data-k': 'p' + m.file, onclick: () => { set.map = m.file; mem.set('map2', m.file); solo(); } }, 'Play'), el('button', { onclick: () => draw(readMap(m.text), m.file) }, 'Change'), el('button', { onclick: () => sendScreen(m.file) }, 'Send'), el('button', { 'data-k': 'd' + m.file, onclick: () => { if (sure !== m.file) { sure = m.file; paint(); return; } M.drop(m.file); keepMine(); sure = ''; paint(); } }, sure === m.file ? 'Really delete?' : 'Delete'))))) : el('p', {}, 'None yet.'), back(() => home()));
+  paint();
+}
+function newMap() {
+  const o = { size: mem.get('esize', 'S'), land: 'TEMPERATE' }; const paint = () => { const m = M.find(set.map, 1), has = m && !/INI$/.test(m.file), sel = (label, k, l) => { const s = el('select', { 'data-k': k, onchange: () => { o[k] = s.value; if (k === 'size') mem.set('esize', s.value); } }, ...l.map(([v, t]) => el('option', { value: v, selected: o[k] === v }, t))); return el('label', {}, label, s); };
+    show(title('New map'), el('div', { class: 'row' }, sel('Size', 'size', [['S', 'Small'], ['M', 'Medium'], ['L', 'Large']]), sel('Land', 'land', [['TEMPERATE', 'Green'], ['SNOW', 'Snow']])), el('div', { class: 'col', style: 'margin-top:14px' }, big('Empty', 'Only ground', () => draw(emptyMap(o.size, o.land)), true), big('By chance', 'Lakes, cliffs, ore and start places are there already, change what you like (green or snow by chance too)', () => draw(chanceMap(o.size))), has ? big('From "' + m.name + '"', 'A copy of the map chosen last for a battle', async () => { try { const c = readMap(await M.text(m.file)); if (!M.isOwn(m.file)) c.name = 'My ' + m.name; draw(c); } catch (e) { myMaps(e.message); } }) : ''), back(() => myMaps())); };
+  screen = null; paint();
+}
+function sendScreen(file) {
+  screen = null; const m = M.find(file, 1), code = el('input', { type: 'text', maxlength: 9, autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Code' }), say = el('p', { role: 'status' }), go = async () => { b.disabled = true; say.className = ''; say.textContent = 'Sending…'; try { await sendMap(code.value, await M.text(file), RELAY); say.textContent = 'It is there.'; } catch (e) { say.className = 'bad'; say.textContent = e.message; } b.disabled = false; }, b = el('button', { class: 'go', onclick: go }, 'Send');
+  code.onkeydown = e => { if (e.key === 'Enter') go(); }; show(title('Send "' + m.name + '"'), el('p', {}, 'On the TV: a battle, Choose the map, Get a map from a phone or computer. On another phone or computer: Map editor, Get a map. It shows a code; type it in here.'), el('div', { class: 'row' }, el('label', {}, 'Code', code), b), say, back(() => myMaps())); code.focus();
+}
+async function getScreen() {
+  screen = null; show(title('Get a map'), el('p', { role: 'status' }, 'One moment…'), back(() => myMaps())); const mark = $('box').firstChild, here = () => $('box').firstChild === mark; let w; try { w = await getMap(t => { try { const f = addMine(t); w.close(); if (here()) myMaps('"' + M.find(f, 1).name + '" is here now.'); } catch (e) { if (here()) myMaps(e.message); } }, RELAY); } catch (e) { if (here()) myMaps(e.message); return; }
+  if (!here()) { w.close(); return; } waits = w; $('box').children[1].replaceWith(el('div', {}, el('p', {}, 'On the other device: Map editor, Send, and this code:'), el('div', { id: 'code' }, w.code.toUpperCase())));
+}
+
+// ---------------------------------------------------------------- two here: the same lobby, without another device
+// up to 8 here (a phone or tablet: 2, it has the memory for that); each part of the screen is one person's
+const MAXHERE = matchMedia('(pointer:coarse)').matches ? 2 : 8;
+function split(n = +mem.get('here', '2') || 2) { n = Math.max(2, Math.min(MAXHERE, n)); mem.set('here', n); const s0 = mine.side || 'allies', s1 = s0 === 'allies' ? 'soviets' : 'allies', was = people; people = Array.from({ length: n }, (_, i) => ({ seat: i + 1, name: i ? '' : mine.name, side: was[i]?.side ?? (i % 2 ? s1 : s0), ready: true })); link = { local: true, isHost: true, seat: 1, open: true, code: '', seats: () => people.slice(1).map(p => p.seat), send() {}, wait() {}, packet() {}, close() { this.open = false; } }; lobby(); }
+
+// ---------------------------------------------------------------- one person, and the computer's armies: the same lobby again
+function solo() { people = [{ seat: 1, name: mine.name, side: mine.side || 'allies', ready: true }]; link = { local: true, solo: true, isHost: true, seat: 1, open: true, code: '', seats: () => [], send() {}, wait() {}, packet() {}, close() { this.open = false; } }; lobby(); }
+
+// ---------------------------------------------------------------- together
+let people = [], set = { map: mem.get('map2', ''), mode: mem.get('mode', 'against'), foes: 1, skill: 0, speed: mem.get('speed', '3'), money: 10000 }, mine = { name: mem.get('name', ''), side: mem.get('side', '') }, going = false;
+const word = s => String(s ?? '').replace(/[^\p{L}\p{N} '.-]/gu, '').normalize('NFKD').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 11);
+function together(why = '') {
+  screen = null; const name = el('input', { type: 'text', maxlength: 11, value: mine.name, 'data-k': 'name', oninput: () => { mine.name = word(name.value); mem.set('name', mine.name); } }), code = el('input', { type: 'text', maxlength: 9, autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false', 'data-k': 'code', onkeydown: e => { if (e.key === 'Enter') join(); } }), say = el('p', { role: 'status', class: typeof why === 'string' && why ? 'bad' : '' }, typeof why === 'string' ? why : '');
+  const busy = t => { say.className = ''; say.textContent = t; for (const b of $('box').querySelectorAll('button')) b.disabled = !!t; }, bad = e => { link?.close(); link = null; busy(''); say.className = 'bad'; say.textContent = e.message; };
+  const make = async () => { busy('One moment…'); link = fresh(); try { await link.host(); people = [{ seat: 1, ...mine, side: mine.side || 'allies', ready: true }]; lobby(); } catch (e) { bad(e); } };
+  const join = async () => { const c = clean(code.value); if (c.length !== 5) { bad(new Error('The code has 5 letters. It stands on the other screen.')); code.focus(); return; } busy('Looking for the other screen…'); link = fresh(); const l = link; try { await l.join(c); if (link !== l) return; people = []; me(); lobby(); } catch (e) { if (link === l) bad(e); } };
+  show(title('Play with somebody'), el('p', {}, 'Open this game on the other phone or computer too. One of you makes the match, the other types in its code.'), el('label', {}, 'Your name', name), say, el('h2', {}, 'First screen'), el('div', { class: 'col' }, big('Make a match', 'You get a code for the others', make, true)), el('h2', {}, 'Second screen'), el('div', { class: 'row' }, el('label', {}, 'Code', code), big('Join', '', join)), el('div', { class: 'row', style: 'margin-top:18px' }, el('button', { onclick: () => home() }, 'Back')));
+  const c = Q.get('join'); if (c && !together.did) { together.did = true; code.value = clean(c).toUpperCase(); join(); }
+}
+const fresh = () => new Link({ relay: RELAY, on: { people: came, message: heard, packet: (b, seat) => game?.packet(b, seat), lost: why => { if (game && game.net) { note(why, 8000); link = null; setTimeout(() => game?.quit(), 5000); } else home(why); } } });
+const me = () => { const m = { t: 'me', name: mine.name, side: mine.side, ready: files.ready }; if (!link) return; if (link.isHost) { Object.assign(people[0], { name: mine.name, side: mine.side || 'allies', ready: files.ready }); tellAll(); } else link.send(m); };
+function came() { const s = link.seats(); if (!link.isHost) return; const left = people.filter(p => p.seat !== 1 && !s.includes(p.seat)); people = people.filter(p => p.seat === 1 || s.includes(p.seat)); for (const n of s) if (!people.some(p => p.seat === n)) people.push({ seat: n, name: '', side: n % 2 ? 'allies' : 'soviets', ready: false }); for (const p of left) if (game?.net) note((p.name || 'A player') + (people.length < 2 ? ' has left. The match is over.' : ' has left.'), 8000); if (left.length && game?.net && people.length < 2) { const g = game; setTimeout(() => g.quit(), 5000); } tellAll(); }
+let knows = ''; const tellAll = () => { if (!link.local && M.isOwn(set.map)) { const k = link.code + set.map + people.map(p => p.seat); if (k !== knows) { knows = k; const m = M.mine().find(x => x.file === set.map); if (m) link.send({ t: 'map', text: m.text }); } } link.send({ t: 'lobby', people, set }); screen?.(); };
+function heard(m, seat) {
+  if (link.isHost) { const p = people.find(x => x.seat === seat); if (!p || m.t !== 'me') return; p.name = word(m.name); if (SIDES[m.side]) p.side = m.side; p.ready = !!m.ready; tellAll(); return; }
+  if (m.t === 'map' && typeof m.text === 'string' && m.text.length < 400000) { try { M.put(m.text, false); } catch { /* the start says so */ } screen?.(); return; }       // (drawn by the one who makes the match)
+  if (m.t === 'lobby' && Array.isArray(m.people) && m.people.length) { people = m.people.filter(p => p && p.seat >= 1 && p.seat <= 8).map(p => ({ seat: p.seat | 0, name: word(p.name), side: SIDES[p.side] ? p.side : 'allies', ready: !!p.ready })); set = { ...set, ...m.set }; screen?.(); }
+  if (m.t === 'go' && typeof m.net === 'string' && m.net.length < 600 && !game) play(m.net);
+}
+const vs = () => set.mode === 'with' || !!link?.solo, foes = () => (vs() ? Math.min(+set.foes, 8 - people.length) : 0), armies = () => Math.max(2, people.length + foes()), mapNow = () => M.find(set.map, armies()) ?? M.first(armies());
+const setMap = f => { set.map = f; mem.set('map2', f); tellAll(); };
+/** the map from above, drawn into a canvas */
+function drawing(file, z, cls) { const c = el('canvas', { class: cls, 'aria-hidden': 'true' }), p = M.image(file, z); if (p) { c.width = p.w; c.height = p.h; c.getContext('2d').putImageData(new ImageData(p.rgba, p.w, p.h), 0, 0); } else { c.width = c.height = 8; } return c; }
+/** all maps of a pack as small pictures */
+let atlas = false; function allMaps(pack) {
+  atlas = true; const back = () => { atlas = false; screen?.(); }, l = M.maps(pack, armies()), now = mapNow().file, items = l.map(m => { const b = el('button', { class: m.file === now ? 'map now' : 'map', 'aria-label': m.name + ', ' + m.size, onclick: () => { atlas = false; setMap(m.file); } }, el('span', {}, m.name), el('small', {}, m.size)); b.file = m.file; return b; });
+  show(title(pack), el('div', { class: 'row', style: 'margin-bottom:12px' }, el('button', { onclick: back }, 'Back')), el('div', { class: 'maps' }, ...items));
+  const see = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { see.unobserve(e.target); e.target.prepend(drawing(e.target.file, 1, 'thumb')); } }, { rootMargin: '300px' }); for (const b of items) see.observe(b); items.find(b => b.file === now)?.focus();
+}
+function mapPart(host) {
+  const m = mapNow(), n = armies(), say = el('div', {}, el('b', {}, m.name), el('p', { style: 'margin:2px 0 8px' }, [m.size[0].toUpperCase() + m.size.slice(1), m.by && 'by ' + m.by, 'white squares: where armies start'].filter(Boolean).join(' · ')));
+  if (!host) return el('div', { class: 'choose' }, drawing(m.file, 2, 'see'), say);
+  const ps = M.packs(n), pack = el('select', { 'data-k': 'pack', onchange: () => setMap(M.maps(pack.value, n)[0].file) }, ...ps.map(([p, c]) => el('option', { value: p, selected: p === m.pack }, p + (c ? ' (' + c + ')' : '')))), l = M.maps(m.pack, n), map = el('select', { 'data-k': 'map', onchange: () => setMap(map.value) }, ...l.map(x => el('option', { value: x.file, selected: x.file === m.file }, M.isChance(x.file) ? x.size[0].toUpperCase() + x.size.slice(1) : x.name + ' (' + x.size + ')')));
+  return el('div', { class: 'choose' }, drawing(m.file, 2, 'see'), el('div', {}, say, el('div', { class: 'row' }, el('label', {}, 'Maps', pack), el('label', {}, M.isChance(m.file) ? 'Size' : 'Map', map)), el('div', { class: 'row', style: 'margin-top:10px' }, M.isChance(m.file) ? el('button', { 'data-k': 'another', onclick: () => setMap(M.another(m.file[1])) }, 'Another one') : el('button', { 'data-k': 'all', onclick: () => allMaps(m.pack) }, 'See all of these'))));
+}
+/** What every screen's engine gets, word for word the same (engine/redalert/kinsman_net.cpp). */
+function spec(file = mapNow().file) {
+  const used = new Set(), who = people.map(p => { let n = p.name || 'Player ' + p.seat; while (used.has(n.toLowerCase())) n = n.slice(0, 9) + ' ' + p.seat; used.add(n.toLowerCase()); return `${p.seat},${SIDES[p.side][0]},${COLORS[p.seat][0]},${n}`; });
+  const w = vs(); return [`${file},${set.money},1,1,1,10,5,${foes()},${crypto.getRandomValues(new Uint32Array(1))[0] % 2e9},${set.speed},${set.skill},${w ? 1 : 0}`, ...who].join(';');
+}
+function lobby() {
+  const pick = (label, k, list) => { const s = el('select', { 'data-k': k, onchange: () => { set[k] = s.value; mem.set(k, s.value); tellAll(); } }, ...list.map(([v, t]) => el('option', { value: v, selected: String(set[k]) === String(v) }, t))); return el('label', {}, label, s); };
+  (screen = () => {
+    if (atlas) return; const host = link.isHost, alone = !!link.solo, f = filesPart(), all = (alone || people.length > 1) && people.every(p => p.ready) && !(vs() && !alone && foes() < 1), my = people.find(p => p.seat === link.seat);
+    const here = link.local && !alone, n = people.length, side = here ? '' : el('button', { 'data-k': 'side', onclick: () => { mine.side = (my?.side ?? 'allies') === 'allies' ? 'soviets' : 'allies'; mem.set('side', mine.side); me(); } }, 'You command the ' + SIDES[my?.side ?? 'allies'][1] + '. Change'),
+      sides = here ? people.map(p => el('button', { 'data-k': 'side' + p.seat, onclick: () => { p.side = p.side === 'allies' ? 'soviets' : 'allies'; if (p.seat === 1) { mine.side = p.side; mem.set('side', p.side); } tellAll(); } }, place(p.seat, n) + ': ' + SIDES[p.side][1] + '. Change')) : [],
+      many = here && MAXHERE > 2 ? el('label', {}, 'People on this screen', el('select', { 'data-k': 'here', onchange: e => split(+e.target.value) }, ...Array.from({ length: MAXHERE - 1 }, (_, i) => i + 2).map(k => el('option', { value: k, selected: k === n }, String(k))))) : '', crowded = vs() && !alone && foes() < 1;
+    show(title(alone ? 'Battle against the computer' : here ? (n === 2 ? 'Two people on this screen' : n + ' people on this screen') : host ? 'Your match' : 'The match'), alone ? '' : here ? el('div', {}, many, el('p', {}, (n > 4 ? 'With ' + n + ' the start takes up to a minute (every part is a whole copy of the game). ' : '') + (asking ? place(asking, n) + ': press A on its controller' + (GM ? ', or click with its mouse' : '') + '. For this computer\'s mouse and keyboard, the button below.' : chose() ? 'Each part plays with what is written next to it.' : 'Every part of the screen is one person\'s, in this order: ' + people.map(p => place(p.seat, n).toLowerCase()).join(', ') + '. The controllers go in that order too. With one controller fewer than people, the first part has the mouse and keyboard instead. Or choose: each person presses a button.')),
+      el('p', { class: 'found' }, found()), el('div', { class: 'row', style: 'margin:10px 0' }, asking ? el('button', { class: 'go', 'data-k': 'pointer', onclick: () => claim({ k: 'pointer' }) }, place(asking, n) + ': this mouse and the keyboard') : el('button', { 'data-k': 'who', onclick: () => setWho(true) }, chose() ? 'Choose again' : 'Choose who plays where (press a button)'), asking || chose() ? el('button', { 'data-k': 'order', onclick: () => setWho(false) }, asking ? 'Stop choosing' : 'In order again') : ''), crowded ? el('p', { class: 'bad' }, 'Together against the computer: 7 people at most (the game has 8 armies).') : '') : host ? el('div', {}, el('p', {}, 'On the other screen: this game, "Play with somebody", and this code:'), el('div', { id: 'code' }, link.code.toUpperCase())) : '', alone ? '' : el('ul', { 'aria-label': 'Players' }, ...people.map(p => el('li', {}, el('i', { style: 'background:' + COLORS[p.seat][1] }), (here ? place(p.seat, n) + (chose() || asking ? ': ' + whoText(p.seat - 1) : '') : (p.name || 'Player ' + p.seat) + (p.seat === link.seat ? ' (you)' : '')), el('span', {}, SIDES[p.side][1] + (p.ready ? '' : ', getting the files'))))), el('div', { class: 'row', style: 'margin:10px 0' }, side, ...sides), f, mapPart(host),
+      host ? el('div', {}, el('div', { class: 'row' }, alone ? '' : pick('How', 'mode', [['against', 'Against each other'], ['with', 'Together against the computer']]), pick('Speed', 'speed', [['5', 'Calm'], ['3', 'Normal'], ['1', 'Fast']])), vs() ? el('div', { class: 'row', style: 'margin-top:10px' }, pick('Computer armies', 'foes', [1, 2, 3, 4].map(n => [n, String(n)])), pick('Computer', 'skill', [[0, 'Easy'], [1, 'Normal'], [2, 'Hard']])) : '') : el('p', {}, `${set.mode === 'with' ? 'Together against the computer' : 'Against each other'}. The first screen starts the match.`),
+      el('div', { class: 'row', style: 'margin-top:16px' }, host && all ? el('button', { class: 'go', 'data-k': 'quick', onclick: () => start(M.another(armies() > 3 ? 'M' : 'S')) }, 'Quick game: a new map by chance') : '', host ? el('button', { class: 'go', 'data-k': 'start', disabled: !all, onclick: start }, !alone && people.length < 2 ? 'Waiting for the other screen' : vs() && !alone && foes() < 1 ? 'Too many for together' : all ? 'Start on ' + (M.isChance(mapNow().file) ? 'this new map' : mapNow().name) : 'Waiting for the files') : '', el('button', { onclick: () => home() }, 'Leave')));
+  })();
+}
+function start(file) { if (going || !people.every(p => p.ready)) return; going = true; const net = spec(typeof file === 'string' ? file : undefined); link.shut = true; link.send({ t: 'go', net }); play(net); setTimeout(() => { going = false; }, 2000); }
+
+// ---------------------------------------------------------------- playing
+// split screen: two controllers, one each; one controller: the right half, with the mouse and the keyboard for the left
+// 2 to 8 here: a controller each, in order; with one controller fewer than people, the first part has the mouse and the keyboard instead
+const nHere = () => (link?.local && !link.solo ? people.length : 1), canvasOf = i => $(i ? 'c' + (i + 1) : 'c'), keysOf = i => $(i ? 'keys' + (i + 1) : 'keys');
+for (let i = 2; i < 8; i++) { const c = document.createElement('canvas'), k = document.createElement('div'); c.id = 'c' + (i + 1); k.id = 'keys' + (i + 1); k.className = 'keys'; k.hidden = true; $('burger').before(c, k); }
+// Who plays which part, chosen by pressing (setWho): whoHere[part] = { k: 'pad', i, name } | { k: 'pointer' } (this computer's pointer
+// and keyboard) | { k: 'mouse', id, name } (a mouse of its own: the Kinsman app keeps each apart). Nobody chosen: in order, as below.
+let whoHere = [], asking = 0, padWas = {}; const chose = () => whoHere.some(Boolean), GM = NATIVE?.gameMice, ownMice = new Map();
+const padName = p => String(p?.id || 'Controller').replace(/\s*\(.*$/, '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').trim().slice(0, 40) || 'Controller';
+function whoText(i) { const w = whoHere[i]; if (!chose() && !asking) return ''; if (!w) return asking === i + 1 ? 'press now…' : 'nobody'; if (w.k === 'pointer') return 'this mouse and the keyboard'; return w.name + (w.k === 'pad' ? ' (controller ' + (w.i + 1) + ')' : ''); }
+function claim(w) {
+  if (!asking || whoHere.some(x => x && x.k === w.k && (w.k === 'pointer' || x.i === w.i && x.id === w.id))) return;
+  whoHere[asking - 1] = w; asking = asking < people.length ? asking + 1 : 0; if (!asking) miceKeep(); screen?.();
+}
+// the mice of their own: all taken while people press (the trackpad stays with the computer), then only the chosen ones
+function miceAll() { if (!GM) return; const l = [...ownMice.values()].sort((a, b) => /internal|trackpad|built-in/i.test(a.name) - /internal|trackpad|built-in/i.test(b.name)); for (const m of l) GM.take(m.id, true); }
+function miceKeep() { if (!GM) return; for (const m of ownMice.values()) { const on = whoHere.some(w => w?.k === 'mouse' && w.id === m.id); if (m.taken !== on) GM.take(m.id, on); } }
+function setWho(on) { whoHere = []; padWas = {}; asking = on ? 1 : 0; if (on) { for (const p of padsNow()) padWas[p.index] = true; miceAll(); } else miceKeep(); screen?.(); }
+if (GM) { const got = l => { ownMice.clear(); for (const m of l || []) ownMice.set(m.id, m); }; GM.onChange(l => { got(l); if (asking) screen?.(); });
+  GM.onInput((id, o) => { if (asking) { if (o.b & 1) claim({ k: 'mouse', id, name: ownMice.get(id)?.name || 'Mouse' }); return; } const i = whoHere.findIndex(w => w?.k === 'mouse' && w.id === id); if (i >= 0 && i < nHere()) hs[i].own(o); });
+  GM.start().then(r => got(r?.list)).catch(() => {}); }
+setInterval(() => { if (!asking) return; for (const p of padsNow()) { const a = !!p.buttons[0]?.pressed; if (a && !padWas[p.index]) claim({ k: 'pad', i: p.index, name: padName(p) }); padWas[p.index] = a; } }, 30);
+// what this screen has: a browser shows a controller only after one of its buttons was pressed here, so say so
+function found() { const p = padsNow().length, m = [...ownMice.values()].length; return 'Found here: ' + (p ? p + (p > 1 ? ' controllers' : ' controller') : 'no controller yet') + (GM ? ', ' + (m > 1 ? m + ' mice, each its own' : m ? '1 mouse' : 'the mouse') : '') + '. A controller that isn\'t counted: press any of its buttons.'; }
+for (const t of ['gamepadconnected', 'gamepaddisconnected']) addEventListener(t, () => { if (!game && $('box').querySelector('.found')) screen?.(); });
+const padsFor = i => l => { const n = nHere(); if (n < 2) return i ? [] : l; if (chose()) { const w = whoHere[i]; return w?.k === 'pad' ? l.filter(p => p.index === w.i) : []; } if (l.length >= n) return l[i] ? [l[i]] : []; return i && l[i - 1] ? [l[i - 1]] : []; };
+const hs = Array.from({ length: 8 }, (_, i) => new Hands(canvasOf(i), keysOf(i), { pads: padsFor(i), keyboard: () => (chose() && nHere() > 1 ? whoHere[i]?.k === 'pointer' : !i), mouse: () => (chose() && nHere() > 1 ? whoHere[i]?.k === 'pointer' : !i || !padsNow().length) })), [hands, hands2] = hs;
+/** How the parts fit best: as big as they can be on this screen (640 x 400 each) */
+function grid(n, W = innerWidth, H = innerHeight) { let best = { cols: 1, rows: 1, k: 0 }; for (let cols = 1; cols <= n; cols++) { const rows = Math.ceil(n / cols), k = Math.min(W / cols / 640, H / rows / 400); if (k > best.k + 1e-9) best = { cols, rows, k }; } return best; }
+function place(seat, n) { if (n === 2 && grid(2).cols === 2) return seat === 1 ? 'Left half' : 'Right half'; const { cols, rows } = grid(n), i = seat - 1, r = Math.floor(i / cols), c = i % cols;
+  const rw = rows === 1 ? '' : rows === 2 ? ['Top', 'Bottom'][r] : r === 0 ? 'Top' : r === rows - 1 ? 'Bottom' : 'Middle', cw = cols === 1 ? '' : cols === 2 ? ['left', 'right'][c] : cols === 3 ? ['left', 'middle', 'right'][c] : c === 0 ? 'far left' : c === cols - 1 ? 'far right' : c < cols / 2 ? 'left of the middle' : 'right of the middle';
+  const w = rw === 'Middle' && cw === 'middle' ? 'Middle' : (rw + ' ' + cw).trim(); return w ? w[0].toUpperCase() + w.slice(1) : 'Part ' + seat; }
+/** the parts of the screen, one for each person here (the last row in the middle) */
+function lay(n) { for (let i = 0; i < 8; i++) { const c = canvasOf(i), on = i < n; c.style.display = on ? 'block' : 'none'; if (n < 2) { c.style.left = c.style.top = c.style.width = c.style.height = ''; keysOf(i).style.left = keysOf(i).style.top = ''; continue; } if (!on) continue;
+  const { cols, rows } = grid(n), W = innerWidth / cols, H = innerHeight / rows, r = Math.floor(i / cols), inRow = Math.min(cols, n - r * cols), c0 = i % cols, x = (cols - inRow) * W / 2 + c0 * W;
+  Object.assign(c.style, { left: x + 'px', top: r * H + 'px', width: W + 'px', height: H + 'px' }); Object.assign(keysOf(i).style, { left: x + 6 + 'px', top: r * H + H / 2 + 'px' }); } $('game').classList.toggle('many', n > 1); }
+addEventListener('resize', () => { if (game) lay(game.parts.length); });        // (the mouse belongs to the left half as soon as somebody has a controller)
+async function saved(dir, name, text) { const w = new Worker(URL.createObjectURL(new Blob([`onmessage=async e=>{try{const d=await(await navigator.storage.getDirectory()).getDirectoryHandle(e.data[2],{create:true});const f=await d.getFileHandle(e.data[0],{create:true});if(!(await f.getFile()).size){const h=await f.createSyncAccessHandle();h.write(new TextEncoder().encode(e.data[1]));h.flush();h.close()}}catch(x){}postMessage(1)}`], { type: 'text/javascript' }))); await new Promise(o => { w.onmessage = w.onerror = o; w.postMessage([name, text, dir]); }); w.terminate(); }
+async function play(net = '') {
+  if (game) return; screen = null; wake(); const n = net && link?.local && !link.solo ? people.length : 1, gs = []; lay(n); const { cols } = grid(n);
+  for (let i = 0; i < n; i++) gs.push(new Game(canvasOf(i), { seat: n > 1 ? i + 1 : link?.seat ?? 1, saves: i ? 'saved' + (i + 1) : 'saved', env: net ? { KINSMAN_NET: net } : {}, pan: n > 1 && cols > 1 ? -.7 + 1.4 * (i % cols) / (cols - 1) : 0,
+    onPacket: n > 1 ? (b, to) => gs[to - 1]?.packet(b, i + 1) : (b, seat) => link?.packet(b, seat), onEnd: c => ended(g, c) }));
+  const g = game = gs[0]; g.parts = gs; g.net = !!net;
+  $('ui').hidden = true; $('ui').style.display = 'none'; $('game').hidden = false; document.body.classList.add('playing'); APP?.postMessage('playing'); note('Starting…', 30000); if (NATIVE?.keepAwake) NATIVE.keepAwake(true); else navigator.wakeLock?.request('screen').catch(() => {});
+  if (matchMedia('(pointer:coarse)').matches) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => globalThis.screen.orientation?.lock?.('landscape')).catch(() => {});
+  const both = gs; $('game').classList.toggle('soon', g.net); if (g.net) { note('The battle is about to start…', 30000); for (const x of both) x.onSay = t => { if (t === 'net start') { x.began = true; if (both.every(y => y.began)) setTimeout(() => { $('game').classList.remove('soon'); note(''); }, 700); } }; }
+  let first = !g.net; g.onPicture = () => { if (first) { first = false; note(''); } };
+  try { const ini = '[Intro]\r\nPlayIntro=no\r\n'; for (let i = 0; i < n; i++) await saved(i ? 'saved' + (i + 1) : 'saved', 'redalert.ini', ini); await Promise.all(gs.map(x => x.start())); gs.forEach((x, i) => hs[i].use(x)); } catch (e) { ended(g, -1, e.message); }
+}
+// The menu over the game (the three lines, Start, or the button in the corner): go on, the game's own menu, or leave. It is there in every screen of the game.
+let over = false; const menuBox = $('over');
+function menuOpen() {
+  const g = game; if (!g || over || !g.m) return; over = true; held = true; for (const h of hs) h.hold(); const many = g.net && !link?.solo; if (!many) g.pause(true);
+  menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Menu' }, title('Red Alert'), big('Go on', '', menuShut, true), big('The game\'s own menu', 'Save, load, settings (during a mission or battle)', () => { menuShut(); setTimeout(() => game?.tap('esc'), 150); }),
+    big('Controller and mouse', 'See and change what the buttons do', function again() { menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Controller buttons' }, ...buttonsPart(again, menuShut))); menuBox.querySelector('select')?.focus(); }),
+    big(many ? 'Leave the match' : 'Exit to the games', many ? 'It ends for the others too' : 'What is not saved is lost', () => { menuShut(); if (link?.open && !link.local) link.close(); ended(g, 0); leaveApp(); }))); menuBox.hidden = false; menuBox.querySelector('button')?.focus(); padUsed = true;
+}
+function menuShut() { if (!over) return; over = false; menuBox.hidden = true; menuBox.replaceChildren(); const g = game; if (g && (!g.net || link?.solo)) g.pause(false); for (const h of hs) h.go(); }
+for (const h of hs) h.onMenu = menuOpen; $('burger').onclick = e => { e.currentTarget.blur(); wake(); menuOpen(); }; $('burger').hidden = !NATIVE && !APP && !matchMedia('(pointer:coarse)').matches;
+function ended(g, code, why = '') {
+  if (game !== g) return; menuShut(); for (const h of hs) { h.held = null; h.game = null; } game = null; hush(); for (const x of g.parts || [g]) if (x && !x.over && x.m) x.quit(); note(''); $('game').hidden = true; $('ui').hidden = false; $('ui').style.display = ''; document.body.classList.remove('playing'); APP?.postMessage('menu'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); if (NATIVE?.keepAwake) NATIVE.keepAwake(false);
+  const bad = code !== 0 ? 'The game stopped by itself. ' + (why || g.out.slice(-1)[0] || '') : ''; if (bad) console.warn(bad, g.out.slice(-20).join('\n'));
+  if (g.net && link?.open) { if (link.isHost && !link.local) { link.shut = false; link.wait(); } me(); lobby(); if (bad) $('box').prepend(el('p', { class: 'bad', role: 'alert' }, bad)); } else home(bad);
+}
+document.addEventListener('visibilitychange', () => { if (!game) return; if (!game.net) game.pause(document.hidden); if (document.hidden && !game.net) hush(); else wake(); });
+addEventListener('pagehide', () => link?.close());
+// a controller on these screens
+let held = true; const step = (d) => { const l = [...(over ? menuBox : $('box')).querySelectorAll('button:not(:disabled),select,input,a')], i = l.indexOf(document.activeElement); l[(i + d + l.length) % l.length]?.focus(); };
+setInterval(() => { if ((game && !over) || editing != null || asking) { held = true; return; } let up = 0, ok = false, b = false, side = 0, jump = null; for (const p of padsNow()) { const h = i => p.buttons[i]?.pressed, far = held ? .3 : .6; up += (h(12) || p.axes[1] < -far ? -1 : 0) + (h(13) || p.axes[1] > far ? 1 : 0); side += (h(14) ? -1 : 0) + (h(15) ? 1 : 0); ok ||= h(0); b ||= h(1) || (over && h(9)); for (const [i, n] of JUMP) if (h(i)) jump ??= (over ? menuBox : $('box')).querySelector(`[data-k="b-${n}"]`); }
+  if (!up && !ok && !b && !side && !jump) { held = false; return; } if (held) return; held = true; padUsed = true; const a = document.activeElement; if (jump) { jump.focus(); jump.scrollIntoView({ block: 'nearest' }); } else if (up) step(up); else if (side && a?.tagName === 'SELECT') { a.selectedIndex = Math.max(0, Math.min(a.options.length - 1, a.selectedIndex + side)); a.dispatchEvent(new Event('change')); } else if (ok) { if (a?.tagName === 'BUTTON' || a?.tagName === 'A') a.click(); } else if (b) { if (over) menuShut(); else if (atlas) { atlas = false; screen?.(); } else home(); } }, 60);
+window.avs = { get editor() { return editor; }, M, get game() { return game; }, get link() { return link; }, get people() { return people; }, files };
+if (!self.crossOriginIsolated || !navigator.storage?.getDirectory) show(title('Red Alert'), el('p', { class: 'bad' }, 'This browser cannot run the game. Use a current Chrome, Edge, Firefox or Safari (iPhone and iPad: iOS 17 or newer).'), el('div', { class: 'row' }, el('button', { onclick: leaveApp }, 'Back to the games')));
+else { home(); M.load().then(() => screen?.()); disc.postMessage({ cmd: 'look' }); if (TEST && Q.get('get')) getFiles(); if (Q.get('join')) { const t = setInterval(() => { if (files.st !== 'look') { clearInterval(t); together(); } }, 100); } }

@@ -1,0 +1,41 @@
+# Allies vs Soviets: Red Alert (1996) in a web browser
+
+The real-time strategy game, built from the source code Electronic Arts published, running as WebAssembly in a page: on a Mac, Windows,
+Linux, a Steam Deck, an iPhone, iPad or Android phone. Unofficial; not made, approved or supported by Electronic Arts.
+
+- **Play alone:** the missions of both sides, or a battle against the computer on 400 maps (or a new one made by chance).
+- **Split screen on one screen:** 2 to 8 people, each with a part of the screen and a whole copy of the game (they play over a network
+  inside the page). Controllers, this computer's mouse and keyboard; "Choose who plays where": each person presses a button to take a part.
+- **Play with somebody:** each on their own screen, joined by a 5-letter code.
+- **Map editor**, and **Controls**: what every controller and mouse button does (side buttons, the wheel scrolling the building list).
+
+The game's own files (pictures, sound, missions) are **not** here. Electronic Arts gave the two discs away as freeware in 2008; the page
+fetches them from the Internet Archive when the player says so, and the browser keeps them.
+
+## Try it on a Mac (or any computer with Node.js 18+)
+    ./test-on-mac.sh            # serves web/ at http://127.0.0.1:8123/ and opens it
+    node serve.mjs 8123         # the same, without opening a browser (Windows, Linux)
+The page must be **cross-origin isolated** (the engine uses threads): `serve.mjs` sends the two headers. Opening `web/index.html` as a
+file does not work.
+
+## Put it on a site
+Copy `web/` to the server and send these headers with every file of it (Apache: `.htaccess` with mod_headers):
+
+    Cross-Origin-Opener-Policy: same-origin
+    Cross-Origin-Embedder-Policy: require-corp
+
+and serve `.wasm` as `application/wasm`. A folder's address should open `index.html`.
+"Play with somebody" finds the other screen through kinsman.cc's relay (`relay` in `web/link.js`).
+
+## Build the engine (WebAssembly)
+Needs [Emscripten](https://emscripten.org) (`emcmake` in the PATH), CMake and Ninja:
+
+    ./build-web.sh              # engine/ -> web/vanillara.js, web/vanillara.wasm
+
+`engine/` is [Vanilla Conquer](https://github.com/TheAssemblyArmada/Vanilla-Conquer) (commit 9103a8e) with the changes in `CHANGES.md`:
+the engine as WebAssembly with its own sound mixer, several copies playing each other in one page (`KINSMAN_SEAT`, `common/wspudp.cpp`),
+a match that starts by itself as settled in the page (`redalert/kinsman_net.cpp`), split screen and battle maps.
+
+## Licence
+GNU General Public License 3 with Electronic Arts' additional terms: `LICENSE`. Details, and the battle maps by players: `LICENSES.md`.
+"Command & Conquer" and "Red Alert" are trademarks of Electronic Arts.
