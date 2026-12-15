@@ -280,13 +280,20 @@ async function play(net = '') {
 }
 // The menu over the game (the three lines, Start, or the button in the corner): go on, the game's own menu, or leave. It is there in every screen of the game.
 let over = false; const menuBox = $('over');
-function menuOpen() {
+function menuOpen(to) {
   const g = game; if (!g || over || !g.m) return; over = true; held = true; for (const h of hs) h.hold(); const many = g.net && !link?.solo; if (!many) g.pause(true);
   const main = () => { menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Menu' }, title('Red Alert'), big('Go on', '', menuShut, true),
     nHere() > 1 ? big('Who plays where', 'Give a part of the screen to another controller or mouse', () => whoScreen(main), false, ICON.split) : '', big('The game\'s own menu', 'Save, load, settings (during a mission or battle)', () => { menuShut(); setTimeout(() => game?.tap('esc'), 150); }),
     big('Controller and mouse', 'See and change what the buttons do', function again() { menuBox.replaceChildren(el('div', { class: 'col', role: 'dialog', 'aria-label': 'Controller buttons' }, ...buttonsPart(again, menuShut))); menuBox.querySelector('select')?.focus(); }),
-    big(many ? 'Leave the match' : 'Exit to the games', many ? 'It ends for the others too' : 'What is not saved is lost', () => { menuShut(); if (link?.open && !link.local) link.close(); ended(g, 0); leaveApp(); }))); menuBox.querySelector('button')?.focus(); }; main(); menuBox.hidden = false; padUsed = true;
+    big(many ? 'Leave the match' : 'Exit to the games', many ? 'It ends for the others too' : 'What is not saved is lost', () => { menuShut(); if (link?.open && !link.local) link.close(); ended(g, 0); leaveApp(); }))); menuBox.querySelector('button')?.focus(); }; main(); if (to === 'who' && nHere() > 1) whoScreen(main); menuBox.hidden = false; padUsed = true;
 }
+// ---- the Players tab: in the empty gap of the game's own top bar (between Options and the money), in every part of the screen; a click there (any mouse of that part) opens Who plays where
+const tabs = hs.map((h, i) => { const t = el('button', { class: 'ptab', hidden: true, tabIndex: -1, 'aria-label': 'Players and controls', onmousedown: e => { e.preventDefault(); e.stopPropagation(); }, onclick: e => { e.preventDefault(); wake(); menuOpen('who'); } }, 'Players'); h.onPlayers = () => menuOpen('who'); return t; });
+const tabBar = c => { try { const d = c.getContext('2d').getImageData(0, 0, c.width, 14).data, w = c.width, at = (x, y) => { const k = (y * w + Math.round(x * w / 640)) * 4; return [d[k], d[k + 1], d[k + 2]]; }, grey = ([r, g, b]) => r > 60 && r < 230 && Math.abs(r - g) < 14 && Math.abs(g - b) < 14, dark = ([r, g, b]) => r + g + b < 60;
+  return grey(at(80, 8)) && grey(at(40, 8)) && grey(at(400, 8)) && dark(at(200, 4)) && dark(at(280, 4)); } catch { return false; } };
+setInterval(() => { hs.forEach((h, i) => { const t = tabs[i], c = h.canvas, on = !!(h.game && !over && c.offsetParent && c.width >= 320 && tabBar(c)); h.tabOn = on; if (!on) { t.hidden = true; return; }
+  if (t.parentElement !== c.parentElement) c.parentElement.append(t); const r = c.getBoundingClientRect(), pr = c.parentElement.getBoundingClientRect(), k = Math.min(r.width / c.width, r.height / c.height), ox = r.left - pr.left + (r.width - c.width * k) / 2, oy = r.top - pr.top + (r.height - c.height * k) / 2, u = k * c.width / 640;
+  Object.assign(t.style, { left: ox + 168 * u + 'px', top: oy + 'px', width: 146 * u + 'px', height: 13.5 * k * c.height / 400 + 'px', fontSize: Math.max(9, 9 * u) + 'px' }); t.hidden = false; }); }, 400);
 // during a split-screen game: who has which part, and choosing again (each person presses a button); the game goes on meanwhile
 let whoWas = null;
 function whoScreen(back) { const n = nHere(); if (!asking) whoWas = whoHere.slice();

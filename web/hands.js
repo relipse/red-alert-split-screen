@@ -66,7 +66,10 @@ export class Hands {
     const tick = () => { requestAnimationFrame(tick); if (this.game) this.pads(); }; tick();
   }
   /** a mouse button (0 left, 1 middle, 2 right, 3 back, 4 forward): left and right select and cancel, the others do what Controls says */
-  press(b, on, key) { const set = buttonSet(key), g = this.game, i = MB[b]; if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;
+  /** the Players tab in the gap of the game's top bar (play.js draws it and says when it is there): x 166 to 316, y 0 to 13 of the 640 by 400 picture */
+  onTab(x = this.px, y = this.py) { const g = this.game; return !!(this.tabOn && g && x != null && x >= 168 * g.w / 640 && x < 314 * g.w / 640 && y < 14 * g.h / 400); }
+  press(b, on, key) { if (b === 0 && on && !this.cm && this.onTab()) { this.tabEat = true; this.onPlayers?.(); return; } if (b === 0 && !on && this.tabEat) { this.tabEat = false; return; }
+    const set = buttonSet(key), g = this.game, i = MB[b]; if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;
     const name = ['', 'mr', 'mx', 'm4', 'm5'][i];
     if (this.cm) { if (on) { if (b === 0) this.cmRun(this.cm.at); else this.cmShut(); } return; }      // the menu of commands is open: it takes the clicks
     if (b === 0) g.button('a', on); else if (action(set[name]).how === 'cmds') { if (on) this.cmOpen(key); } else if (b === 2) {      // right: a quick click cancels; held a moment, the menu of commands opens
