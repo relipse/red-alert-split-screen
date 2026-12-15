@@ -83,7 +83,7 @@ export class Hands {
   }
   /** a mouse button (0 left, 1 middle, 2 right, 3 back, 4 forward): left and right select and cancel, the others do what Controls says */
   /** the Players tab in the gap of the game's top bar (play.js draws it and says when it is there): x 166 to 316, y 0 to 13 of the 640 by 400 picture */
-  onTab(x = this.px, y = this.py) { const g = this.game; return !!(this.tabOn && g && x != null && x >= 168 * g.w / 640 && x < 314 * g.w / 640 && y < 14 * g.h / 400); }
+  onTab(x = this.px, y = this.py) { const g = this.game, r = this.tabRect; return !!(this.tabOn && g && r && x != null && x >= r[0] && x < r[1] && y < r[2]); }
   press(b, on, key) { if (b === 0 && on && !(this.mb & 1) && !this.tabEat && !this.cm && this.onTab()) { this.tabEat = true; this.onPlayers?.(); return; } if (b === 0 && !on && this.tabEat) { this.tabEat = false; return; }
     if (on) saw(key, 'b' + b);
     const set = buttonSet(key), g = this.game, i = bitOf(b); if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;

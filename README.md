@@ -11,6 +11,11 @@ Linux, a Steam Deck, an iPhone, iPad or Android phone. Unofficial; not made, app
 > by one: **`./test-on-mac.sh` (or `node serve.mjs`) does** (`mice/`: Mac, Windows, Linux), and so does the free
 > [Kinsman app](https://kinsman.cc/tv/download/). On a Mac, allow it once under System Settings > Privacy & Security > Input Monitoring
 > (Terminal for `test-on-mac.sh`). Then: Split screen on this screen; the mice are handed out by themselves, or "Choose who plays where".
+>
+> **On a Mac, without this only one mouse works:** System Settings > Privacy & Security > Input Monitoring, turn on
+> **Kinsman Platform TV Controller** (or **Terminal**, for `test-on-mac.sh`), then open it again.
+>
+> <img src="docs/mac-input-monitoring.png" alt="Input Monitoring in System Settings with Kinsman Platform TV Controller turned on" width="600">
 
 - **Play alone:** the missions of both sides, or a battle against the computer on 400 maps (or a new one made by chance).
 - **Split screen on one screen:** 2 to 8 people, each with a part of the screen and a whole copy of the game (they play over a network
