@@ -100,6 +100,8 @@ public:
         RETRACT_DRAW,  //	Player retracts proposed draw offer.
 #endif
 
+        KIN_AUTO, // (Kinsman, only in TFN mode, chosen before the match) the computer plays this side for a while, or stops
+
         LAST_EVENT, // one past the last event
     } EventType;
 

@@ -131,6 +131,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "function.h"
+bool Kin_Auto_On(HouseClass* house); // kinsman_net.cpp
 #include "vortex.h"
 #include "rules.h"
 #include "utracker.h"
@@ -3820,7 +3821,7 @@ void HouseClass::MPlayer_Defeated(void)
     **	If this is a computer controlled house, then all computer controlled
     **	houses become paranoid.
     */
-    if (IQ == Rule.MaxIQ && !IsHuman && Rule.IsComputerParanoid) {
+    if (IQ == Rule.MaxIQ && !IsHuman && !Kin_Auto_On(this) && Rule.IsComputerParanoid) { // (TFN mode: a person's side the computer plays for a while is still theirs)
         Computer_Paranoid();
     }
 
@@ -3904,7 +3905,7 @@ void HouseClass::MPlayer_Defeated(void)
     for (i = 0; i < Session.MaxPlayers; i++) {
         hptr = HouseClass::As_Pointer((HousesType)(HOUSE_MULTI1 + i));
         if (hptr && !hptr->IsDefeated) {
-            if (hptr->IsHuman) {
+            if (hptr->IsHuman || Kin_Auto_On(hptr)) {
                 num_humans++;
             }
             num_alive++;

@@ -11,6 +11,7 @@
 #include <vector>
 
 static bool Together = false;
+static bool Tfn = false; // TFN mode, chosen before the match (KINSMAN_NET's 13th): Kinsman's own changes to the game are on
 static bool Played = false;
 
 static std::vector<std::string> Split(const std::string& s, char by, size_t most)
@@ -45,6 +46,199 @@ static int Num(const std::string& s, int lo, int hi)
 {
     const int n = atoi(s.c_str());
     return n < lo ? lo : n > hi ? hi : n;
+}
+
+// ---- When the copies drift apart ("Games are out of sync!"): instead of that box, the page is told ("net drift"). It asks one copy for
+// its game ("R 1": SAVEGAME.NET, the original's own save of a network game) and every copy for its own view ("R 0", KINVIEW.TXT), then
+// starts every copy again with KINSMAN_LOAD=1 and that one save: the original's loading of a saved network game. Nothing in the
+// game's rules changes; each copy only takes back what is its own (its side, its view, what it has seen).
+static bool Drifted = false;
+static int SaveAsked = -1;
+void Kin_Net_Drifted()
+{
+    if (!Drifted) {
+        Drifted = true;
+        Kin_Say("net drift");
+    }
+}
+void Kin_Net_Save_Asked(int all)
+{
+    SaveAsked = all ? 1 : 0;
+}
+// ---- TFN mode only: the computer plays one's side for a while ("A 1"), and gives it back ("A 0"). Like the original, when a player
+// leaves the match: the side becomes the computer's (as clever as it gets), only for a while. An order to all copies, so all agree.
+static int AutoAsked = -1;
+static bool AutoOn[HOUSE_COUNT];
+static int AutoIQ[HOUSE_COUNT];
+void Kin_Auto_Asked(int on)
+{
+    AutoAsked = on ? 1 : 0;
+}
+bool Kin_Auto_On(HouseClass* house)
+{
+    return house && Tfn && AutoOn[house->Class->House];
+}
+void Kin_Auto(HouseClass* house, bool on)
+{
+    if (!house || !Tfn || !Spec() || house->IsDefeated) {
+        return;
+    }
+    const int h = house->Class->House;
+    if (on && house->IsHuman && !AutoOn[h]) {
+        AutoOn[h] = true;
+        AutoIQ[h] = house->IQ;
+        house->IsHuman = false;
+        house->IQ = Rule.MaxIQ;
+        house->IsStarted = true;
+    } else if (!on && AutoOn[h]) {
+        AutoOn[h] = false;
+        house->IsHuman = true;
+        house->IQ = AutoIQ[h];
+    } else {
+        return;
+    }
+    if (house == PlayerPtr) {
+        Kin_Say(on ? "auto on" : "auto off");
+    }
+}
+
+// Main_Loop, between two frames
+void Kin_Net_Tick()
+{
+    if (AutoAsked >= 0) {
+        if (Tfn && Spec() && Session.Type == GAME_IPX && PlayerPtr && !PlayerPtr->IsDefeated) {
+            OutList.Add(EventClass(EventClass::KIN_AUTO, AutoAsked));
+        }
+        AutoAsked = -1;
+    }
+    if (SaveAsked < 0) {
+        return;
+    }
+    const bool all = SaveAsked == 1;
+    SaveAsked = -1;
+    if (!Spec() || Session.Type != GAME_IPX || !PlayerPtr) {
+        Kin_Say("net nosave");
+        return;
+    }
+    char t[32];
+    snprintf(t, sizeof(t), "%ld\n", (long)Map.TacticalCoord);
+    CCFileClass view("KINVIEW.TXT");
+    view.Write(t, (long)strlen(t));
+    view.Close();
+    if (all) {
+        Kin_Say(Save_Game(-1, (char*)"Kinsman") ? "net saved" : "net nosave");
+    } else {
+        Kin_Say("net viewed");
+    }
+}
+
+// After a load: the save is one copy's, so this copy takes its own side again (by name and color, as the original's
+// Reconcile_Players matched names), and with it its own sidebar, fog and view; the game itself is the same for all.
+static bool Mine()
+{
+    HouseClass* mine = nullptr;
+    for (int pass = 0; pass < 2 && !mine; pass++) {
+        for (int h = HOUSE_MULTI1; h < HOUSE_MULTI1 + MAX_PLAYERS; h++) {
+            HouseClass* hp = HouseClass::As_Pointer((HousesType)h);
+            if (hp && !stricmp(hp->IniName, Session.Handle) && (pass == 1 || hp->RemapColor == (PlayerColorType)Session.ColorIdx)) {
+                mine = hp;
+                break;
+            }
+        }
+    }
+    if (!mine) {
+        return false;
+    }
+    for (int i = 0; i < Session.Players.Count(); i++) {
+        for (int h = HOUSE_MULTI1; h < HOUSE_MULTI1 + MAX_PLAYERS; h++) {
+            HouseClass* hp = HouseClass::As_Pointer((HousesType)h);
+            if (hp && !stricmp(hp->IniName, Session.Players[i]->Name)) {
+                Session.Players[i]->Player.ID = (HousesType)h;
+                if (!hp->IsHuman && Tfn && !hp->IsDefeated) { // (the computer was playing this person's side: it goes on doing so)
+                    AutoOn[h] = true;
+                    AutoIQ[h] = hp->Control.IQ;
+                }
+            }
+        }
+    }
+    PlayerPtr = mine;
+    if (AutoOn[mine->Class->House]) {
+        Kin_Say("auto on");
+    }
+    for (int h = HOUSE_FIRST; h < HOUSE_COUNT; h++) {
+        HouseClass* hp = HouseClass::As_Pointer((HousesType)h);
+        if (hp) {
+            hp->IsPlayerControl = hp == PlayerPtr; // (as at the start of a match: only one's own side takes orders here)
+        }
+    }
+    CurrentObject.Set_Active_Context(PlayerPtr->Class->House); // (the selection is kept for each side; this copy's is its own)
+    Unselect_All();
+    CurrentObject.Clear();
+    // what this side has seen (the save keeps it for every side)
+    for (CELL c = 0; c < MAP_CELL_TOTAL; c++) {
+        CellClass& cell = Map[c];
+        cell.IsMapped = cell.Is_Mapped(mine->Class->House);
+        cell.IsVisible = cell.Is_Visible(mine->Class->House);
+    }
+    for (int i = 0; i < Logic.Count(); i++) {
+        ObjectClass* o = Logic[i];
+        if (o) {
+            o->IsSelected = false;
+            o->IsSelectedMask = 0;
+        }
+        TechnoClass* t = o && o->Is_Techno() ? (TechnoClass*)o : nullptr;
+        if (t) {
+            t->IsOwnedByPlayer = t->House == PlayerPtr;
+            t->IsDiscoveredByPlayer = t->Is_Discovered_By_Player(PlayerPtr);
+        }
+    }
+    // the sidebar: what this side may build, and what its factories are making
+    Map.Column[0].Init_Clear();
+    Map.Column[1].Init_Clear();
+    for (int i = 0; i < Buildings.Count(); i++) {
+        Buildings.Ptr(i)->Update_Buildables();
+    }
+    for (int s = SPC_FIRST; s < SPC_COUNT; s++) {
+        if (PlayerPtr->SuperWeapon[s].Is_Present()) {
+            Map.Add(RTTI_SPECIAL, s);
+        }
+    }
+    const RTTIType kinds[] = {RTTI_BUILDINGTYPE, RTTI_UNITTYPE, RTTI_INFANTRYTYPE, RTTI_VESSELTYPE, RTTI_AIRCRAFTTYPE};
+    for (RTTIType k : kinds) {
+        FactoryClass* f = PlayerPtr->Fetch_Factory(k);
+        TechnoClass* o = f ? f->Get_Object() : nullptr;
+        if (o) {
+            Map.Factory_Link(f->ID, k, ((TechnoTypeClass const&)o->Class_Of()).ID);
+        }
+    }
+    // the view where this copy had it
+    CCFileClass view("KINVIEW.TXT");
+    char t[32] = {0};
+    long at = 0;
+    if (view.Is_Available() && view.Read(t, sizeof(t) - 1) > 0) {
+        at = atol(t);
+    }
+    view.Close();
+    if (at) {
+        Map.Set_Tactical_Position((COORDINATE)at);
+    } else if (PlayerPtr->Center) {
+        Map.Center_Map(PlayerPtr->Center);
+    }
+    Map.Flag_To_Redraw(true);
+    return true;
+}
+
+bool Kin_Net_Load()
+{
+    if (!Load_Game(-1)) {
+        return false;
+    }
+    Session.LoadGame = true; // (the original's own load of a network game: the clocks and queues start from the save's frame)
+    if (!Mine()) {
+        return false;
+    }
+    Frame++;
+    return true;
 }
 
 // Instead of Remote_Connect().
@@ -115,6 +309,7 @@ bool Kin_Net_Connect()
     Scen.Difficulty = DIFF_NORMAL;
     Scen.CDifficulty = (DiffType)(2 - Num(o[10], 0, 2)); // (the computer's own handicap: an easy computer plays with a hard one)
     Together = Num(o[11], 0, 1) != 0;
+    Tfn = o.size() > 12 && Num(o[12], 0, 1) != 0;
     Special.IsCaptureTheFlag = false;
     Special.IsTGrowth = Rule.IsTGrowth = Session.Options.Tiberium;
     Special.IsTSpread = Rule.IsTSpread = Session.Options.Tiberium;
@@ -133,6 +328,10 @@ bool Kin_Net_Connect()
     Session.CommProtocol = COMM_PROTOCOL_MULTI_E_COMP;
     Session.MaxAhead = Session.FrameSendRate * 3;
     Ipx.Set_Timing(25, (unsigned int)-1, 1000);
+    if (getenv("KINSMAN_LOAD") && *getenv("KINSMAN_LOAD") == '1' && !Kin_Net_Load()) {
+        Kin_Say("net noload");
+        return false;
+    }
     Kin_Say("net start");
     return true;
 #else

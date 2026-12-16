@@ -118,6 +118,7 @@ bool bNoMovies = false;
 **	Function prototypes for this module **
 *****************************************/
 bool Main_Loop(void);
+void Kin_Net_Tick();
 void Keyboard_Process(KeyNumType& input);
 static void Message_Input(KeyNumType& input);
 void Color_Cycle(void);
@@ -1716,6 +1717,8 @@ bool Main_Loop()
 
     if (!GameActive)
         return (!GameActive);
+
+    Kin_Net_Tick(); // (kinsman_net.cpp: a save the page asked for, between two frames)
 
     /*
     ** Call the focus loss handler

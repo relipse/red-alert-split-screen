@@ -3,7 +3,7 @@
 import { wake } from './game.js';
 // ---- the controllers here. A Steam Deck whose Steam layout sends keys has none: then its own controls, read directly (WebHID,
 // the places as in the Linux driver hid-steam.c), or where that is not possible a controller made of those keys (as in play/index.php).
-import { act, action, clean, profiles, setOf, devKey, SPEEDS } from './buttons.mjs';
+import { act, action, clean, profiles, setOf, devKey, SPEEDS, stripAt } from './buttons.mjs';
 // what the buttons do: everybody's, and those a controller or mouse has of its own (buttons.mjs profiles)
 let prof = profiles((() => { try { return JSON.parse(localStorage.getItem('avs.buttons')); } catch { return null; } })());
 // what each mouse turned out to be: a trackpad or a mouse, and which buttons were pressed on it (so the page shows what it has)
@@ -72,7 +72,10 @@ export class Hands {
     on(canvas, 'mousemove', e => { if (this.game && this.mouse()) this.at(e); });
     on(window, 'mouseup', e => { if (!this.game || !this.mouse() || !(this.mb & 1 << bitOf(e.button))) return; e.preventDefault(); this.press(e.button, false, 'pointer'); });
     on(canvas, 'auxclick', e => e.preventDefault());                    // the side buttons are not Back and Forward here
-    on(canvas, 'wheel', e => { e.preventDefault(); if (!this.game || !this.mouse()) return; padLike(e); if (e.ctrlKey) return; this.side(e.deltaMode ? e.deltaX * 40 : e.deltaX, e.deltaMode ? e.deltaY * 40 : e.deltaY, 120, 'pointer'); this.wy = (this.wy || 0) + (e.deltaMode ? e.deltaY * 40 : e.deltaY); const n = Math.trunc(this.wy / 50); if (n) { this.wy -= n * 50; this.wheel(MAC && kindOf('pointer') !== 'trackpad' ? n : -n, 'pointer'); } }, { passive: false });
+    on(canvas, 'wheel', e => { e.preventDefault(); if (!this.game || !this.mouse()) return; padLike(e); if (e.ctrlKey) return;
+      // a trackpad: two fingers dragged move the map (as in today's games); over the building list they still scroll it
+      const set = buttonSet('pointer'), g = this.game; if (kindOf('pointer') === 'trackpad' && set.pan === 'on' && !((this.px ?? 0) > g.w * .75)) { this.pan(e.deltaMode ? e.deltaX * 40 : e.deltaX, e.deltaMode ? e.deltaY * 40 : e.deltaY, set); return; }
+      this.side(e.deltaMode ? e.deltaX * 40 : e.deltaX, e.deltaMode ? e.deltaY * 40 : e.deltaY, 120, 'pointer'); this.wy = (this.wy || 0) + (e.deltaMode ? e.deltaY * 40 : e.deltaY); const n = Math.trunc(this.wy / 50); if (n) { this.wy -= n * 50; this.wheel(MAC && kindOf('pointer') !== 'trackpad' ? n : -n, 'pointer'); } }, { passive: false });
     on(window, 'contextmenu', e => e.preventDefault());
     on(window, 'keydown', e => { wake(); if (this.cm && e.key === 'Escape') { this.cmShut(); e.preventDefault(); return; } if (!this.game || !this.kb() || e.metaKey) return; if (e.repeat) { e.preventDefault(); return; } if (this.game.code(e.code, true)) e.preventDefault(); }); on(window, 'keyup', e => { if (this.kb()) this.game?.code(e.code, false); });
     on(window, 'blur', () => { if (this.game) for (const k of ['shift', 'ctrl', 'alt']) this.game.key(k, false); });
@@ -89,6 +92,10 @@ export class Hands {
     const set = buttonSet(key), g = this.game, i = bitOf(b); if (!g || i == null) return; const bit = 1 << i; if (!!(this.mb & bit) === on) return; this.mb = on ? this.mb | bit : this.mb & ~bit;
     const name = ['', 'mr', 'mx', 'm4', 'm5'][i] ?? 'b' + (i + 1);
     if (this.cm) { if (on) { if (b === 0) this.cmRun(this.cm.at); else this.cmShut(); } return; }      // the menu of commands is open: it takes the clicks
+    if (b === 1 && set.mgrab !== 'off' && !['hold', 'fast'].includes(action(set.mx).how)) {          // the middle button: held and dragged, it grabs the map; a quick click: what it's set to
+      if (on) { this.grab = { t: performance.now(), far: 0 }; return; }
+      const gr = this.grab; this.grab = null; clearTimeout(this.panT); this.axis('rx', 0); this.axis('ry', 0);
+      if (gr && gr.far < 8 && performance.now() - gr.t < 450) { act(set, 'mx', true, g); setTimeout(() => { if (this.game === g) act(set, 'mx', false, g); }, 60); } return; }
     if (b === 0) g.button('a', on); else if (action(set[name]).how === 'cmds') { if (on) this.cmOpen(key); } else if (b === 2) {      // right: a quick click cancels; held a moment, the menu of commands opens
       if (on) { clearTimeout(this.rHold); this.rHold = setTimeout(() => { this.rHold = null; this.cmOpen(key); }, 380); }
       else if (this.rHold) { clearTimeout(this.rHold); this.rHold = null; g.button('b', true); setTimeout(() => this.game === g && g.button('b', false), 40); } }
@@ -99,6 +106,7 @@ export class Hands {
     const T = (ms, f) => setTimeout(() => { if (this.game === g) f(); }, ms), click = (t0 = 0) => { T(t0, () => { g.to(gx, gy); g.button('a', true); }); T(t0 + 80, () => g.button('a', false)); }, tap = (code, t0 = 0) => { T(t0, () => g.key(code, true)); T(t0 + 70, () => g.key(code, false)); };
     const holdClick = code => { T(0, () => g.key(code, true)); click(40); T(200, () => g.key(code, false)); }, mode = code => { tap(code); click(120); T(320, () => { g.button('b', true); }); T(390, () => g.button('b', false)); };
     const items = [['Attack this (fire anyway)', () => holdClick(224)], ['Go here after what they do now (Q)', () => holdClick(20)], ['Ally with whose this is (A)', () => { T(0, () => g.button('b', true)); T(60, () => g.button('b', false)); click(140); tap(4, 320); }],
+      ['Follow with the view (on, off)', () => T(0, () => g.line('v -1'))], ['Next unit', () => tap(17)], ['Previous unit', () => tap(5)], ['Select all of mine here', () => tap(8)], ['March in formation', () => tap(9)],
       ['Guard', () => tap(10)], ['Stop', () => tap(22)], ['Scatter', () => tap(27)], ['Sell this', () => mode(28)], ['Repair this', () => mode(23)], ['Close', () => {}]];
     const box = document.createElement('div'); box.className = 'cmds'; box.setAttribute('role', 'menu');
     items.forEach(([t, f], n) => { const b = document.createElement('button'); b.textContent = t; b.tabIndex = -1; b.setAttribute('role', 'menuitem'); b.onpointerdown = e => { e.preventDefault(); e.stopPropagation(); this.cmRun(n); }; b.onmouseenter = () => this.cmAt(n); box.append(b); });
@@ -109,18 +117,40 @@ export class Hands {
   cmRun(n) { const c = this.cm; if (!c) return; this.cmShut(); c.items[n]?.[1](); }
   cmShut() { const c = this.cm; this.cm = null; c?.box.remove(); }
   /** the wheel, n notches (up +): the building list, where Controls says */
-  wheel(n, key) { const set = buttonSet(key), g = this.game; if (set.wdir === 'reverse') n = -n; if (!g || !n || set.wheel === 'off' || (set.wheel !== 'list' && !((this.px ?? 0) > g.w * .75))) return; this.wq = Math.min(6, (this.wq || 0) + Math.abs(n)) * Math.sign(n); if (!this.wt) this.wtick(); }
-  wtick() { const g = this.game; if (!g || !this.wq) { this.wt = null; this.wq = 0; return; } const d = Math.sign(this.wq); this.wq -= d; g.tap(d > 0 ? 'up' : 'down'); this.wt = setTimeout(() => this.wtick(), 90); }
+  /** the wheel, n notches (more than 0: up). Over a column of the sidebar: scrolls that one; over the map: wheel up / down do what is
+   *  chosen (previous, next unit), one a notch, not faster than 6 a second; "list": both lists, wherever it is */
+  wheel(n, key) { const set = buttonSet(key), g = this.game; if (set.wdir === 'reverse') n = -n; if (!g || !n || set.wheel === 'off') return;
+    const col = set.wheel === 'list' ? -1 : stripAt(this.px ?? 0, g.w);
+    if (set.wheel !== 'list' && col < 0) { const now = performance.now(); if (now - (this.wmap ?? 0) < 160) return; this.wmap = now; const b = n > 0 ? 'wu' : 'wd'; act(set, b, true, g); setTimeout(() => { if (this.game === g) act(set, b, false, g); }, 60); return; }
+    if (col !== this.wcol) this.wq = 0; this.wcol = col; this.wq = Math.min(6, (this.wq || 0) + Math.abs(n)) * Math.sign(n); if (!this.wt) this.wtick(); }
+  wtick() { const g = this.game; if (!g || !this.wq) { this.wt = null; this.wq = 0; return; } const d = Math.sign(this.wq); this.wq -= d; if (this.wcol >= 0 && g.strip) g.strip(this.wcol, d > 0); else g.tap(d > 0 ? 'up' : 'down'); this.wt = setTimeout(() => this.wtick(), 90); }
   kb() { return typeof this.keyboard === 'function' ? this.keyboard() : this.keyboard; }
   /** A mouse of its own (the Kinsman app keeps each mouse apart: kinsmanNative.gameMice): it moves this part's pointer only;
    *  left = A, right = B, middle = its button in Controller buttons; the wheel over the building list scrolls it. */
   own(o, name) { const g = this.game, key = devKey('mouse', name); if (!g) return; const r = this.canvas.getBoundingClientRect(), k = (r.width ? Math.min(2, g.w / r.width * 1.3) : 1) * (SPEEDS[buttonSet(key).speed] ?? 1);
     if (this.px == null) { this.px = g.w / 2; this.py = g.h / 2; }
     if (this.cm) { this.cm.dy += o.dy || 0; const st = Math.trunc(this.cm.dy / 18); if (st) { this.cm.dy -= st * 18; this.cmAt(this.cm.at + st); } }
+    else if (this.grab && (o.dx || o.dy)) this.grabMove(o.dx, o.dy);
     else if (o.dx || o.dy) { this.px = Math.max(0, Math.min(g.w - 1, this.px + o.dx * k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + o.dy * k)); g.to(this.px, this.py); }
     const b = o.b | 0; for (let i = 0; i < 16; i++) this.press([0, 2, 1, 3, 4][i] ?? i, !!(b & 1 << i), key);
     if (o.wx) { saw(key, 'h'); this.side(o.wx, o.wy || 0, 1, key); }
     if (o.wy) this.wheel(-(Math.round(o.wy) || Math.sign(o.wy)), key); }
+  /** 3 or 4 fingers (a Mac's trackpad through the Kinsman app, or a touch screen): {n, x, y}, x and y from 0 to 1, n 0 when they lift.
+   *  Moving with as many fingers as Controls says moves the map; otherwise a short press is a tap, a quick move a swipe. */
+  fingers(o, key = 'pointer') { const g = this.game, set = buttonSet(key), now = performance.now(); if (!g) { this.fg = null; return; }
+    if (o.n >= 3) { const n = Math.min(4, o.n); let f = this.fg; if (!f || n > f.n) f = this.fg = { n, x0: o.x, y0: o.y, lx: o.x, ly: o.y, t0: f ? f.t0 : now, far: 0, pan: f?.pan };          // another finger: measure from here
+      if (n !== f.n) return;          // one lifting first: its jump isn't a move
+      const dx = o.x - f.lx, dy = o.y - f.ly; f.lx = o.x; f.ly = o.y; f.far = Math.max(f.far, Math.hypot(o.x - f.x0, o.y - f.y0));
+      if (set.pan === (f.n === 3 ? 'three' : 'four')) { f.pan = true; this.pan(dx * 900, dy * 900, set); } return; }
+    const f = this.fg; this.fg = null; if (!f || f.pan) return; const dur = now - f.t0, n = f.n;
+    let b = ''; if (f.far < 0.05 && dur < 450) b = 't' + n; else if (f.far > 0.1 && dur < 800) { const ex = f.lx - f.x0, ey = f.ly - f.y0; b = 'g' + n + (Math.abs(ex) > Math.abs(ey) ? (ex < 0 ? 'l' : 'r') : (ey < 0 ? 'u' : 'd')); }
+    if (!b) return; saw(key, 'f' + n); const a = action(set[b]);
+    if (a.how === 'cmds') return this.cmOpen(key); if (a.how === 'none') return; act(set, b, true, g); setTimeout(() => { if (this.game === g) act(set, b, false, g); }, 90); }
+  /** the map held with the middle button: dragged down, the view goes up (the map comes along with the mouse) */
+  grabMove(dx, dy) { this.grab.far += Math.abs(dx) + Math.abs(dy); this.pan(-dx * 1.5, -dy * 1.5, {}); }
+  /** the map follows two fingers: how far they moved sets how fast it goes, and it stops a moment after they stop */
+  pan(dx, dy, set) { const f = (set.wdir === 'reverse' ? -1 : 1) / 18; this.axis('rx', Math.max(-1, Math.min(1, dx * f))); this.axis('ry', Math.max(-1, Math.min(1, dy * f)));
+    clearTimeout(this.panT); this.panT = setTimeout(() => { if (this.game) { this.axis('rx', 0); this.axis('ry', 0); } }, 90); }
   /** sideways (two fingers swiped, a thumb wheel, a tilted wheel): one clear move left or right does what Controls says, then a pause */
   side(dx, dy, far, key) { const g = this.game; if (!g || !dx) return; const now = performance.now(); if (now < (this.sideRest ?? 0)) return; if (Math.abs(dy) > Math.abs(dx)) { this.sx = 0; return; }
     if (now - (this.sideAt ?? 0) > 300) this.sx = 0; this.sideAt = now; this.sx = (this.sx || 0) + dx; if (Math.abs(this.sx) < far) return;
@@ -132,18 +162,21 @@ export class Hands {
   spot(e) { const r = this.canvas.getBoundingClientRect(), g = this.game, k = Math.min(r.width / g.w, r.height / g.h), x = (e.clientX - r.left - (r.width - g.w * k) / 2) / k, y = (e.clientY - r.top - (r.height - g.h * k) / 2) / k; return [Math.max(0, Math.min(g.w - 1, x)), Math.max(0, Math.min(g.h - 1, y))]; }
   at(e) { const g = this.game;
     if (document.pointerLockElement === this.canvas) { const r = this.canvas.getBoundingClientRect(), k = Math.min(r.width / g.w, r.height / g.h) || 1; if (this.px == null) { this.px = g.w / 2; this.py = g.h / 2; }
+      if (e.type === 'mousemove' && this.grab) { this.grabMove(e.movementX, e.movementY); return; }
       if (e.type === 'mousemove') { const f = SPEEDS[buttonSet('pointer').speed] ?? 1; this.px = Math.max(0, Math.min(g.w - 1, this.px + e.movementX * f / k)); this.py = Math.max(0, Math.min(g.h - 1, this.py + e.movementY * f / k)); } g.to(this.px, this.py); return; }
+    if (this.grab) { if (e.type === 'mousemove') this.grabMove(e.movementX, e.movementY); return; }
     const [x, y] = this.spot(e); this.px = x; this.py = y; g.to(x, y); }
   click(x, y) { const g = this.game; g.to(x, y); setTimeout(() => g.button('a', true), 50); setTimeout(() => g.button('a', false), 130); setTimeout(() => this.rest(), 260); }
   // a finger that left does not leave the pointer at the edge, where the map would go on scrolling
   rest() { if (!this.touch.size && this.game) this.game.to(this.game.w / 2, this.game.h / 2); }
   // ---- one finger: tap = click there, drag = a box around units. Two: push the map; a short tap with two: cancel
-  down(e) { this.touch.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), spot: this.spot(e) }); if (this.touch.size === 2) { if (this.box) { this.game.button('a', false); this.box = false; } this.two = { t: performance.now(), far: 0 }; } }
-  move(e) { const f = this.touch.get(e.pointerId); if (!f) return; f.x = e.clientX; f.y = e.clientY;
+  down(e) { this.touch.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), spot: this.spot(e) }); if (this.touch.size >= 3) { if (this.two) { this.axis('rx', 0); this.axis('ry', 0); this.two = null; } this.many = true; this.touchFingers(); return; } if (this.touch.size === 2) { if (this.box) { this.game.button('a', false); this.box = false; } this.two = { t: performance.now(), far: 0 }; } }
+  touchFingers() { const a = [...this.touch.values()], r = this.canvas.getBoundingClientRect(); if (!a.length || !r.width) return; this.fingers({ n: a.length, x: a.reduce((s, p) => s + p.x, 0) / a.length / r.width, y: a.reduce((s, p) => s + p.y, 0) / a.length / r.width }); }
+  move(e) { const f = this.touch.get(e.pointerId); if (!f) return; f.x = e.clientX; f.y = e.clientY; if (this.many) { if (this.touch.size >= 3) this.touchFingers(); return; }
     if (this.two) { const a = [...this.touch.values()], dx = a.reduce((s, p) => s + p.x - p.x0, 0) / a.length, dy = a.reduce((s, p) => s + p.y - p.y0, 0) / a.length; this.two.far = Math.max(this.two.far, Math.hypot(dx, dy)); if (this.two.far > 10) { this.axis('rx', Math.max(-1, Math.min(1, dx / 70))); this.axis('ry', Math.max(-1, Math.min(1, dy / 70))); } return; }
     if (!this.box && Math.hypot(f.x - f.x0, f.y - f.y0) > 12) { this.box = true; this.game.to(...f.spot); this.game.button('a', true); }
     if (this.box) this.at(e); }
-  up(e) { const f = this.touch.get(e.pointerId); if (!f) return; this.touch.delete(e.pointerId);
+  up(e) { const f = this.touch.get(e.pointerId); if (!f) return; this.touch.delete(e.pointerId); if (this.many) { if (this.touch.size < 3 && this.fg) this.fingers({ n: 0 }); if (!this.touch.size) this.many = false; return; }
     if (this.two) { if (!this.touch.size) { this.axis('rx', 0); this.axis('ry', 0); if (this.two.far <= 10 && performance.now() - this.two.t < 400) { this.game.button('b', true); setTimeout(() => this.game?.button('b', false), 80); } this.two = null; } return; }
     if (this.box) { this.at(e); this.box = false; const g = this.game; setTimeout(() => g.button('a', false), 30); setTimeout(() => this.rest(), 200); } else this.click(...f.spot); }
   axis(a, v) { if (Math.abs((this.ax[a] ?? 0) - v) > .01 || (v === 0 && this.ax[a])) { this.ax[a] = v; this.game.axis(a, v); } }

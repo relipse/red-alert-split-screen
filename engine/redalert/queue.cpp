@@ -75,6 +75,9 @@
  *   Check_Mirror -- Checks mirror memory                                  *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 #include "function.h"
+bool Kin_Net_Wanted();    // kinsman_net.cpp
+void Kin_Net_Drifted();
+bool Kin_Auto_On(HouseClass* house);
 #include "msgbox.h"
 #include "common/paths.h"
 #include "common/framelimit.h"
@@ -3175,7 +3178,7 @@ static int Execute_DoList(int max_houses,
         if (!hptr) {
             continue;
         }
-        if (!hptr->IsHuman) {
+        if (!hptr->IsHuman && !Kin_Auto_On(hptr)) { // (a side the computer plays for a while still sends: kinsman_net.cpp)
             continue;
         }
 
@@ -3299,6 +3302,11 @@ static int Execute_DoList(int max_houses,
                             Print_CRCs(&DoList[j]);
 
 #ifdef NETWORKING
+                            // a match of the Kinsman page: it puts the copies together again from one copy's save (kinsman_net.cpp)
+                            if (Kin_Net_Wanted()) {
+                                Kin_Net_Drifted();
+                                return (1);
+                            }
                             if (WWMessageBox().Process(TXT_OUT_OF_SYNC, TXT_CONTINUE, TXT_STOP) == 0) {
                                 if ((Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) && net) {
                                     while (net->Num_Connections()) {

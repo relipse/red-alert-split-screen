@@ -1,6 +1,7 @@
 // Every mouse of this Mac on its own (USB, Bluetooth, the trackpad), for the Kinsman desktop app (desktop/mice.js), as ios/RokFunnel/MacMice.swift.
 // Out (a JSON object a line): {"t":"add","id":"m1","name":"..."} {"t":"del","id":"m1"} {"t":"in","id":"m1","dx":1,"dy":2,"wx":0,"wy":0,"b":1}
 //   {"t":"taken","id":"m1","on":true} {"t":"err","why":"..."}
+//   {"t":"mt","n":3,"x":0.41,"y":0.62}: three or more fingers on a trackpad (where they are, between 0 and 1; y from the top); n 0 when they lift
 // In (a line each): take <id> | give <id> | all (give every one back).  Needs Input Monitoring (System Settings > Privacy & Security).
 // Build: swiftc -O -o mice-mac-<arch> -target <arch>-apple-macos11 mice-mac.swift; lipo -create.
 import Foundation
@@ -118,7 +119,36 @@ final class Mice {
     }
 }
 
+// ---- fingers on the trackpad (MultitouchSupport, a part of macOS that isn't documented; what apps like BetterTouchTool use).
+// A web page never learns how many fingers there are, so this tells the app, for 3 and 4 finger gestures in the games.
+// Each finger: 96 bytes; at 20 its state (3 to 5: on the pad), at 32 and 36 where it is (0 to 1, y from the bottom).
+typealias MTContactCallback = @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Double, Int32) -> Int32
+let mtLock = NSLock(); var mtNow: (n: Int, x: Double, y: Double) = (0, 0, 0); var mtSent = 0, mtSentX = -1.0, mtSentY = -1.0
+let mtFrame: MTContactCallback = { _, data, count, _, _ in
+    guard let data = data else { return 0 }
+    var n = 0, sx = 0.0, sy = 0.0
+    for i in 0..<Int(max(0, min(count, 11))) { let f = data + i * 96, st = f.load(fromByteOffset: 20, as: Int32.self)
+        if st >= 3 && st <= 5 { n += 1; sx += Double(f.load(fromByteOffset: 32, as: Float.self)); sy += Double(f.load(fromByteOffset: 36, as: Float.self)) } }
+    mtLock.lock(); mtNow = n > 0 ? (n, sx / Double(n), 1 - sy / Double(n)) : (0, mtNow.x, mtNow.y); mtLock.unlock(); return 0
+}
+func startFingers() {
+    guard let h = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW),
+          let fList = dlsym(h, "MTDeviceCreateList"), let fReg = dlsym(h, "MTRegisterContactFrameCallback"), let fStart = dlsym(h, "MTDeviceStart") else { return }
+    typealias L = @convention(c) () -> Unmanaged<CFMutableArray>?; typealias R = @convention(c) (UnsafeMutableRawPointer?, MTContactCallback) -> Void; typealias S = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void
+    guard let list = unsafeBitCast(fList, to: L.self)()?.takeUnretainedValue() else { return }
+    for i in 0..<CFArrayGetCount(list) { let d = UnsafeMutableRawPointer(mutating: CFArrayGetValueAtIndex(list, i)); unsafeBitCast(fReg, to: R.self)(d, mtFrame); unsafeBitCast(fStart, to: S.self)(d, 0) }
+    // 3 fingers or more: where they are, about 60 times a second; once more when they lift
+    Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { _ in
+        mtLock.lock(); let m = mtNow; mtLock.unlock(); let n = m.n >= 3 ? m.n : 0
+        if n == 0 && mtSent == 0 { return }
+        if n == mtSent && abs(m.x - mtSentX) < 0.001 && abs(m.y - mtSentY) < 0.001 { return }
+        mtSent = n; mtSentX = m.x; mtSentY = m.y
+        mice.say(["t": "mt", "n": n, "x": (m.x * 1000).rounded() / 1000, "y": (m.y * 1000).rounded() / 1000])
+    }
+}
+
 setvbuf(stdout, nil, _IOLBF, 0)
 let mice = Mice()
 mice.start()
+startFingers()
 RunLoop.main.run()

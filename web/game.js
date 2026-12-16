@@ -28,7 +28,7 @@ export class Game {
     const file = this.env.KINSMAN_NET?.split(',')[0], map = file && await mapText(file); if (map) await putMap(this.saves, file, map);
     const wasm = await codeOf(), m = this.m = await Engine({ instantiateWasm: (imports, ok) => { WebAssembly.instantiate(wasm, imports).then(i => ok(i, wasm), e => { say('abort ' + e); this.end(-1); }); return {}; }, canvas: this.canvas2 = document.createElement('canvas'), locateFile: f => new URL(f, import.meta.url).href, print: say, printErr: say,
       preRun: [x => Object.assign(x.ENV, { KINSMAN_PORT: '1', KINSMAN_DATA: '/avs/discs', KINSMAN_USER: '/avs/' + this.saves, KINSMAN_SEAT: String(this.seat), HOME: '/avs/' + this.saves, ...this.env })],
-      kinSend: (p, n, seat) => this.onPacket(m0().HEAPU8.slice(p, p + n), seat), kinSay: l => this.onSay(l), onExit: c => this.end(c), onAbort: w => { say('abort ' + w); this.end(-1); } });
+      kinSend: (p, n, seat) => this.over || this.onPacket(m0().HEAPU8.slice(p, p + n), seat), kinSay: l => this.onSay(l), onExit: c => this.end(c), onAbort: w => { say('abort ' + w); this.end(-1); } });
     const self = this; function m0() { return self.m ?? Module0; } let Module0 = m;
     this.line = t => { if (this.over) return; const p = m.stringToNewUTF8(t); m._kin_line(p); m._free(p); };
     this.ears = setInterval(() => this.listen(), 15); const draw = () => { if (this.hidden) return;  if (this.over) return; this.raf = requestAnimationFrame(draw); this.draw(); }; draw(); return this;
@@ -53,5 +53,13 @@ export class Game {
   axis(a, v) { this.line(`a ${AXIS[a]} ${Math.round(Math.max(-1, Math.min(1, v)) * 32767)}`); }
   tap(k) { this.key(k, true); setTimeout(() => this.key(k, false), 80); }
   pause(on) { this.line('p ' + (on ? 1 : 0)); }
+  /** held still even in a game over the network: only when every copy is held at once (one split screen); its clocks stop meanwhile */
+  /** one column of the sidebar a step: col 0 buildings, 1 units, -1 both; up: true */
+  strip(col, up) { this.line(`w ${col} ${up ? -1 : 1}`); }
+  /** TFN mode only: the computer plays this side for a while (true), or gives it back */
+  autoplay(on) { this.line('A ' + (on ? 1 : 0)); }
+  holdAll(on) { this.line('P ' + (on ? 1 : 0)); }
   quit() { if (this.m) this.line('q'); }
+  /** gone quietly, to start again (the copies drifted apart): nothing more goes out or comes in, and the page isn't told it ended */
+  stop() { this.onEnd = () => {}; this.quit(); this.end(0); }
 }

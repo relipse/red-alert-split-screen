@@ -11,6 +11,7 @@
 // As a page (Emscripten; a phone, or any computer's browser) there is no socket: the page reads the picture from shared memory and
 // calls kin_line() with the same lines. Packets for the other players go through the page too (Kin_Net_*, see wspudp.cpp).
 #include "kinsman_tv.h"
+#include <chrono>
 #include <SDL.h>
 #ifdef __EMSCRIPTEN__
 #include <atomic>
@@ -236,6 +237,11 @@ void Focus_Loss();
 void Focus_Restore();
 void Set_Video_Mouse(int x, int y);
 bool Kin_May_Hold(); // redalert/winstub.cpp
+void Kin_Side_Scroll(int column, bool up); // redalert/winstub.cpp
+void Kin_Follow(int how);                  // redalert/winstub.cpp: the view follows what is selected
+void Kin_Follow_Tick();
+void Kin_Net_Save_Asked(int all);         // redalert/kinsman_net.cpp: the copies drifted apart
+void Kin_Auto_Asked(int on);              // redalert/kinsman_net.cpp: TFN mode, the computer plays for a while
 
 static void Line(const char* l)
 {
@@ -263,10 +269,11 @@ static void Line(const char* l)
         SDL_PushEvent(&e);
     } else if (l[0] == 'm' && sscanf(l + 1, "%d %d", &x, &y) == 2) {
         Set_Video_Mouse(x, y);
-    } else if (l[0] == 'p') {
+    } else if (l[0] == 'p' || l[0] == 'P') {
         // the game's own way to be quiet, as if its window were in the background; Kin_Input then holds it still
-        // (never in a game over the network: the others go on)
-        const bool now = l[1] && atoi(l + 1) != 0 && Kin_May_Hold();
+        // ("p": never in a game over the network, the others go on; "P": even then, when every copy is held at once,
+        // as the copies of one split screen are: its clocks stop meanwhile, see Kin_HeldMs)
+        const bool now = l[1] && atoi(l + 1) != 0 && (l[0] == 'P' || Kin_May_Hold());
         if (now != away) {
             away = now;
             if (now) {
@@ -275,6 +282,17 @@ static void Line(const char* l)
                 Focus_Restore();
             }
         }
+    } else if (l[0] == 'A') {
+        // "A 1": (TFN mode only) the computer plays this side for a while; "A 0": it stops (kinsman_net.cpp)
+        Kin_Auto_Asked(l[1] ? atoi(l + 1) : 1);
+    } else if (l[0] == 'R') {
+        // "R 1": this copy's game for all the copies, and its view; "R 0": its view only (the copies drifted apart; kinsman_net.cpp)
+        Kin_Net_Save_Asked(l[1] ? atoi(l + 1) : 1);
+    } else if (l[0] == 'v') {
+        Kin_Follow(l[1] ? atoi(l + 1) : -1);
+    } else if (l[0] == 'w' && sscanf(l + 1, "%d %d", &x, &y) == 2) {
+        // "w column step": one column of the sidebar a step up (step less than 0) or down
+        Kin_Side_Scroll(x, y < 0);
     } else if (l[0] == 'f') {
         Small = l[1] && atoi(l + 1) != 0;
     } else if (l[0] == 'q') {
@@ -332,9 +350,17 @@ void Kin_Input()
         return;
     }
     inside = true;
+    Kin_Follow_Tick();
     Hear();
     // The TV's menu is open: nothing moves until it closes. The picture as it was is given out meanwhile.
+    extern unsigned long long Kin_HeldMs; // timer.cpp
+    const auto heldFrom = std::chrono::steady_clock::now();
+    unsigned long long heldWas = 0;
     while (away && !SDL_HasEvent(SDL_QUIT)) {
+        // the clocks leave out the time held (counted as it goes, so a long hold never jumps at once)
+        const unsigned long long ms = (unsigned long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - heldFrom).count();
+        Kin_HeldMs += ms - heldWas;
+        heldWas = ms;
 #ifdef __EMSCRIPTEN__
         SDL_Delay(50);
 #else

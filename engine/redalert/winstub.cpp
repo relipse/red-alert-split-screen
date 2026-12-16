@@ -79,6 +79,49 @@ unsigned int CCFocusMessage = WM_USER + 50; // Private message for receiving app
 /*
 ** On the TV: may its menu stop the game? Not when other people play along. (common/kinsman_tv.cpp)
 */
+/*
+** Kinsman: the wheel over one column of the sidebar scrolls only that one (column 0: buildings, 1: units; -1: both, as the
+** arrow keys). Only what this player sees changes, so the copies of a game over the network stay the same.
+*/
+void Kin_Side_Scroll(int column, bool up)
+{
+    Map.SidebarClass::Scroll(up, column == 0 || column == 1 ? column : -1);
+}
+
+/*
+** Kinsman: the view follows what is selected (an easier way to watch a unit, not a change to the game: only this player's view
+** moves, as with the Home key). "v 1" on, "v 0" off, "v -1" the other way; it goes off by itself when nothing is selected.
+*/
+static bool KinFollow = false;
+static COORDINATE KinFollowAt = 0;
+void Kin_Follow(int how)
+{
+    KinFollow = how < 0 ? !KinFollow : how != 0;
+    KinFollowAt = 0;
+}
+void Kin_Follow_Tick()
+{
+    if (!KinFollow) {
+        return;
+    }
+    if (!CurrentObject.Count()) {
+        KinFollow = false;
+        return;
+    }
+    long x = 0, y = 0;
+    for (int i = 0; i < CurrentObject.Count(); i++) {
+        COORDINATE c = CurrentObject[i]->Center_Coord();
+        x += Coord_X(c);
+        y += Coord_Y(c);
+    }
+    COORDINATE at = XY_Coord(int(x / CurrentObject.Count()), int(y / CurrentObject.Count()));
+    // only when it moved a quarter of a cell or more: the whole view is drawn again each time
+    if (KinFollowAt == 0 || abs(Coord_X(at) - Coord_X(KinFollowAt)) >= 64 || abs(Coord_Y(at) - Coord_Y(KinFollowAt)) >= 64) {
+        KinFollowAt = at;
+        Map.Center_Map(at);
+    }
+}
+
 bool Kin_May_Hold()
 {
     return Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH;

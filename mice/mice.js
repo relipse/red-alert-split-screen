@@ -51,6 +51,7 @@ class Mice extends EventEmitter {
     if (o.t === 'add') { const name = String(o.name || 'Mouse').slice(0, 40); this.mice.set(o.id, { id: o.id, name, taken: false }); this.emit('change', this.list()); if (this.want.has(name)) setTimeout(() => this.take(o.id, true), 200); }
     else if (o.t === 'del') { this.mice.delete(o.id); this.emit('change', this.list()); }
     else if (o.t === 'taken' && m) { if (o.on) { this.want.delete(m.name); this.denied = false; } m.taken = !!o.on; m.stays = !!o.stays; this.say(''); this.emit('change', this.list()); }
+    else if (o.t === 'mt') this.emit('fingers', { n: o.n | 0, x: +o.x || 0, y: +o.y || 0 });          // 3 or 4 fingers on a trackpad (n 0: lifted)
     else if (o.t === 'in' && m && m.taken) this.emit('input', o.id, { dx: +o.dx || 0, dy: +o.dy || 0, wx: +o.wx || 0, wy: +o.wy || 0, b: o.b | 0 });
     else if (o.t === 'err' && o.id && m) { if (o.why === 'access') { this.denied = true; this.emit('denied'); } this.say(o.why === 'access' ? WHY[process.platform] || 'Not allowed.' : m.name + ' could not be given to the TV (' + o.why + ').'); this.emit('change', this.list()); }
     else if (o.t === 'err') this.say(o.why === 'access' ? WHY[process.platform] || 'Not allowed.' : 'A mouse could not be taken: ' + o.why);

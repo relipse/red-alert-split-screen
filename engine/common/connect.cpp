@@ -773,7 +773,8 @@ unsigned int ConnectionClass::Time(void)
 
     static auto epoch = std::chrono::steady_clock::now().time_since_epoch();
     auto now = std::chrono::steady_clock::now().time_since_epoch();
-    msec = unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(now - epoch).count());
+    extern unsigned long long Kin_HeldMs; // timer.cpp: the time held still doesn't count
+    msec = unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(now - epoch).count() - Kin_HeldMs);
 
     return ((msec / 100) * 6);
 } /* end of Time */

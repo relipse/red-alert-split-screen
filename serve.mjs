@@ -12,6 +12,7 @@ function miceOn() {
   if (mice || process.env.NO_MICE) return mice; const { Mice } = createRequire(import.meta.url)('./mice/mice.js'); mice = new Mice();
   const all = (ev, data) => { for (const r of pages) r.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); };
   mice.on('change', l => { for (const id of [...taken]) if (!l.some(m => m.id === id && m.taken)) taken.delete(id); all('list', l); });
+  mice.on('fingers', f => all('mt', f));
   mice.on('input', (id, o) => { if (taken.has(id)) all('in', [id, o]); });
   mice.on('problem', t => { if (t) console.log('Mice: ' + t); all('problem', t); });
   mice.start(); setTimeout(() => { if (!mice.kid) console.log('Mice: the reader of the mice did not start (' + process.platform + '); one pointer for all.'); }, 1500);

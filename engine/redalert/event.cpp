@@ -92,6 +92,7 @@ unsigned char EventClass::EventLength[EventClass::LAST_EVENT] = {
     0,                                         //	PROPOSE_DRAW
     0,                                         //	RETRACT_DRAW
 #endif
+    size_of(EventClass, Data.General),         // KIN_AUTO
 };
 
 const char* EventClass::EventNames[EventClass::LAST_EVENT] = {
@@ -103,6 +104,7 @@ const char* EventClass::EventNames[EventClass::LAST_EVENT] = {
 #ifdef FIXIT_VERSION_3 //	Stalemate games.
     "PROPOSE_DRAW", "RETRACT_DRAW",
 #endif
+    "KIN_AUTO",
 };
 
 /***********************************************************************************************
@@ -485,6 +487,12 @@ void EventClass::Execute(void)
     /*
     **	Make or break alliance.
     */
+    case KIN_AUTO: {
+        extern void Kin_Auto(HouseClass * house, bool on); // kinsman_net.cpp
+        Kin_Auto(Houses.Raw_Ptr(ID), Data.General.Value != 0);
+        break;
+    }
+
     case ALLY:
         house = Houses.Raw_Ptr(Data.General.Value);
         if (Houses.Raw_Ptr(ID)->Is_Ally(house)) {

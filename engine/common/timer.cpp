@@ -297,9 +297,13 @@ unsigned int WinTimerClass::Get_User_Tick_Count()
     return (unsigned int)(delta / (1000 / Frequency));
 }
 
+// Kinsman: how long the game was held still (kinsman_tv.cpp, "P": everybody's menu in a game over the network). Its clocks
+// leave that time out, so after it nobody's waited "too long" for the others.
+unsigned long long Kin_HeldMs = 0;
+
 unsigned long long WinTimerClass::Now()
 {
-    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count() - Kin_HeldMs;
 }
 
 int SystemTimerClass::operator()() const
