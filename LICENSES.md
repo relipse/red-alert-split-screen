@@ -10,7 +10,7 @@ This is an unofficial, changed version. It is not made, approved or supported by
   needs DirectX 5, Watcom C and libraries that cannot be had, and does not compile as it is.
 - **The launcher** (`app/`), `mac/`, `tv/`: Copyright 2026 Kinsman Software, GPL 3 or later.
 - **SDL 2** (zlib licence), **libjpeg-turbo** (BSD and IJG licences; this software is based in part on the work of the Independent JPEG Group).
-- **The game's own files** (pictures, sound, missions) are NOT part of this program and are not on kinsman.cc. Electronic Arts gave the two
+- **The game's own files** (pictures, sound, missions) are NOT part of this program and are not on any server of ours. Electronic Arts gave the two
   discs away as freeware in August 2008, without a written licence for passing them on that we could find. Each person's computer fetches
   them from the Internet Archive when that person says so.
 

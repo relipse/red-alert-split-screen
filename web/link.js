@@ -1,17 +1,19 @@
-// Joins up to 8 screens for one match. They find each other by a short code through kinsman.cc's relay (relay.php, the one the TVs use: the
-// host plays the part of "the TV"); after that they talk directly (WebRTC), at home over the Wi-Fi. The host passes on what guests send each other.
+// Joins up to 8 screens for one match. They find each other by a short code through a relay of your own (relay.js; the host plays the part
+// of "the TV" in its protocol: MULTIPLAYER.md); after that they talk directly (WebRTC), at home over the Wi-Fi. The host passes on what guests send each other.
 // Copyright (c) 2026 Kinsman Software. GNU General Public License, version 3 or later.
 const LETTERS = 'abcdefghjkmnpqrstuvwxyz', rnd = (n, a) => Array.from(crypto.getRandomValues(new Uint32Array(n)), x => a[x % a.length]).join(''), sleep = t => new Promise(o => setTimeout(o, t));
+import { RELAY, NO_RELAY } from './relay.js';
 export const clean = c => String(c).toLowerCase().replace(/[^a-z]/g, '').slice(0, 5);
 export class Link {
   /** on: people() somebody came or left, message(m, seat), packet(bytes, seat), lost(why) */
-  constructor({ relay = 'https://kinsman.cc/btfunnel/relay.php', ice = [{ urls: 'stun:stun.l.google.com:19302' }], on }) { Object.assign(this, { relay, ice, on }); this.peers = new Map(); this.seat = 1; this.open = true; }
+  constructor({ relay = RELAY, ice = [{ urls: 'stun:stun.l.google.com:19302' }], on }) { Object.assign(this, { relay, ice, on }); this.peers = new Map(); this.seat = 1; this.open = true; }
   get isHost() { return this.role === 'host'; }
   async ask(q, body) { const c = new AbortController(), t = setTimeout(() => c.abort(), 9000); try { const r = await fetch(this.relay + '?' + new URLSearchParams(q), { method: 'POST', body: JSON.stringify(body), signal: c.signal }); return { ok: r.ok, code: r.status, ...(await r.json().catch(() => ({}))) }; } finally { clearTimeout(t); } }
 
   async host() {
+    if (!this.relay) throw new Error(NO_RELAY);
     this.role = 'host'; this.sec = rnd(32, LETTERS);
-    for (let i = 0; ; i++) { this.code = rnd(5, LETTERS); const r = await this.ask({ a: 'open', tok: 'avs' + this.code }, { sec: this.sec }).catch(() => ({})); if (r.ok) break; if (i > 4) throw new Error('kinsman.cc does not answer. Is the internet on?'); if (!r.code) await sleep(1000); }
+    for (let i = 0; ; i++) { this.code = rnd(5, LETTERS); const r = await this.ask({ a: 'open', tok: 'avs' + this.code }, { sec: this.sec }).catch(() => ({})); if (r.ok) break; if (i > 4) throw new Error('The relay does not answer. Is the internet on?'); if (!r.code) await sleep(1000); }
     this.wait(); return this.code;
   }
   async wait() {          // for guests, until the match starts
@@ -29,6 +31,7 @@ export class Link {
     setTimeout(() => { if (!p.up) this.drop(p); }, 25000);
   }
   async join(code) {
+    if (!this.relay) throw new Error(NO_RELAY);
     this.role = 'guest'; this.code = clean(code); const q = { a: 'c', tok: 'avs' + this.code, ph: 'g' + rnd(14, LETTERS) }, p = this.peer(1);
     this.channel(p, p.pc.createDataChannel('r')); this.channel(p, p.pc.createDataChannel('g', { ordered: false, maxRetransmits: 0 }));
     await p.pc.setLocalDescription(); await this.gathered(p.pc); let since = 0, sent = false; const until = performance.now() + 30000;

@@ -30,7 +30,7 @@ Only used when the launcher starts the engine (`KINSMAN_PORT` is set). Original:
 
 ## 1.3.0 (14 December 2026)
 - Map editor on the page (`web/editor.js`); own maps are named by what is in them (`U......MPR`) and go to the TV or another device by a code
-  (`web/share.mjs`, through kinsman.cc's relay); in a match between screens the one who makes it sends the map along.
+  (`web/share.mjs`, through a relay); in a match between screens the one who makes it sends the map along.
 
 ## 1.3.1 (14 December 2026)
 - Plays inside the iPhone and iPad app (Kinsman Platform TV Devices): full screen, sideways, without Safari's bars; the app's controllers play it and leave the TV alone meanwhile. On the Mac version of that app it opens in the browser.

@@ -9,7 +9,7 @@ Linux, a Steam Deck, an iPhone, iPad or Android phone. Unofficial; not made, app
 > part of the screen: everybody clicks, selects and orders at the same time. Side buttons and the wheel work too (to my base, scrolling
 > the building list; change them under Controls). A web browser alone joins all mice into one pointer, so something must read them one
 > by one: **`./test-on-mac.sh` (or `node serve.mjs`) does** (`mice/`: Mac, Windows, Linux), and so does the free
-> [Kinsman app](https://kinsman.cc/tv/download/). On a Mac, allow it once under System Settings > Privacy & Security > Input Monitoring
+> Kinsman app. On a Mac, allow it once under System Settings > Privacy & Security > Input Monitoring
 > (Terminal for `test-on-mac.sh`). Then: Split screen on this screen; the mice are handed out by themselves, or "Choose who plays where".
 >
 > **On a Mac, without this only one mouse works:** System Settings > Privacy & Security > Input Monitoring, turn on
@@ -20,7 +20,7 @@ Linux, a Steam Deck, an iPhone, iPad or Android phone. Unofficial; not made, app
 - **Play alone:** the missions of both sides, or a battle against the computer on 400 maps (or a new one made by chance).
 - **Split screen on one screen:** 2 to 8 people, each with a part of the screen and a whole copy of the game (they play over a network
   inside the page). Controllers, this computer's mouse and keyboard; "Choose who plays where": each person presses a button to take a part.
-- **Play with somebody:** each on their own screen, joined by a 5-letter code.
+- **Play with somebody:** each on their own screen, joined by a 5-letter code (needs a relay of your own: see "Put it on a site").
 - **Map editor**, and **Controls**: what every controller and mouse button does (side buttons, the wheel scrolling the building list).
 
 The game's own files (pictures, sound, missions) are **not** here. Electronic Arts gave the two discs away as freeware in 2008; the page
@@ -40,7 +40,9 @@ Copy `web/` to the server and send these headers with every file of it (Apache: 
     Cross-Origin-Embedder-Policy: require-corp
 
 and serve `.wasm` as `application/wasm`. A folder's address should open `index.html`.
-"Play with somebody" finds the other screen through kinsman.cc's relay (`relay` in `web/link.js`).
+"Play with somebody" and passing a map on by a code need a relay of your own, a small server through which the screens find each
+other: put its address in `web/relay.js` (or open the page with `?relay=<its address>`). What it must do: [MULTIPLAYER.md](MULTIPLAYER.md).
+Without one, everything else works: alone, against the computer, split screen.
 
 ## Build the engine (WebAssembly)
 Needs [Emscripten](https://emscripten.org) (`emcmake` in the PATH), CMake and Ninja:
